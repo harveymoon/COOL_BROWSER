@@ -8,3 +8,14 @@ node_modules
 noncompliant.txt
 yarn-error.log
 .DS_Store
+
+# Build artifacts — TypeScript dist output and webpack bundles
+packages/*/dist/
+packages/shell/.webpack/
+packages/shell/browser/ui/assets/
+packages/shell/browser/ui/index.html
+
+# Local env / secrets
+*.local
+.env
+.env.*

@@ -67,13 +67,33 @@ class Tab {
   invalidateLayout() {
     const [width, height] = this.window.getSize()
     const padding = 4
+    // extraTopOffset lets the chrome UI temporarily reclaim vertical space
+    // for overlays that would otherwise be occluded by the WebContentsView
+    // (URL bar autocomplete dropdown, etc.).
+    const extra = this.extraTopOffset || 0
+    // extraRightInset reclaims horizontal space on the right edge — used
+    // for the find-in-page side panel, which slides in from the right and
+    // would otherwise be occluded by the page view.
+    const right = this.extraRightInset || 0
     this.view.setBounds({
       x: padding,
-      y: toolbarHeight,
-      width: width - padding * 2,
-      height: height - toolbarHeight - padding,
+      y: toolbarHeight + extra,
+      width: Math.max(0, width - padding * 2 - right),
+      height: height - toolbarHeight - padding - extra,
     })
     this.view.setBorderRadius(8)
+  }
+
+  setExtraTopOffset(px) {
+    if (this.extraTopOffset === px) return
+    this.extraTopOffset = px
+    if (!this.destroyed) this.invalidateLayout()
+  }
+
+  setExtraRightInset(px) {
+    if (this.extraRightInset === px) return
+    this.extraRightInset = px
+    if (!this.destroyed) this.invalidateLayout()
   }
 
   // Replacement for BrowserView.setAutoResize. This could probably be better...

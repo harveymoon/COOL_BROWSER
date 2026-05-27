@@ -7,7 +7,10 @@
     "packages/shell",
     "packages/electron-chrome-extensions",
     "packages/electron-chrome-context-menu",
-    "packages/electron-chrome-web-store"
+    "packages/electron-chrome-web-store",
+    "packages/core",
+    "packages/ui-graph",
+    "packages/ui-chrome"
   ],
   "scripts": {
     "build": "yarn run build:context-menu && yarn run build:chrome-web-store && yarn run build:extensions && yarn run build:shell",
@@ -15,7 +18,11 @@
     "build:context-menu": "yarn --cwd ./packages/electron-chrome-context-menu build",
     "build:extensions": "yarn --cwd ./packages/electron-chrome-extensions build",
     "build:shell": "yarn --cwd ./packages/shell build",
-    "start": "yarn build:context-menu && yarn build:extensions && yarn build:chrome-web-store && yarn --cwd ./packages/shell start",
+    "build:ui-chrome": "yarn --cwd ./packages/ui-chrome build",
+    "build:ui-graph": "yarn --cwd ./packages/ui-graph build",
+    "build:core": "yarn --cwd ./packages/core build",
+    "start": "yarn build:context-menu && yarn build:extensions && yarn build:chrome-web-store && yarn build:core && yarn build:ui-chrome && yarn build:ui-graph && yarn --cwd ./packages/shell start",
+    "dev": "powershell -ExecutionPolicy Bypass -File ./scripts/dev.ps1",
     "start:debug": "cross-env DEBUG='electron*' yarn start",
     "start:electron-dev": "cross-env ELECTRON_OVERRIDE_DIST_PATH=$(e show out --path) ELECTRON_ENABLE_LOGGING=1 yarn start",
     "start:electron-dev:debug": "cross-env DEBUG='electron*' yarn start:electron-dev",
@@ -25,6 +32,9 @@
     "test:extensions": "yarn --cwd ./packages/electron-chrome-extensions test",
     "prepare": "husky",
     "format": "prettier --write \"**/*.{js,jsx,ts,tsx,json,css}\"",
+    "typecheck": "yarn --cwd ./packages/core typecheck && yarn --cwd ./packages/ui-graph typecheck && yarn --cwd ./packages/ui-chrome typecheck",
+    "ui-graph:dev": "yarn --cwd ./packages/ui-graph dev",
+    "ui-graph:build": "yarn --cwd ./packages/ui-graph build",
     "generate-noncompliant": "cat noncompliant.txt | awk '{print tolower($0)}' | xargs -I {} node ./scripts/generate-hash.js {}"
   },
   "license": "GPL-3.0",
@@ -33,7 +43,9 @@
   "devDependencies": {
     "husky": "^9.1.7",
     "lint-staged": "^15.2.10",
-    "prettier": "^3.4.1"
+    "png-to-ico": "2.1.8",
+    "prettier": "^3.4.1",
+    "sharp": "0.33.5"
   },
   "repository": "git@github.com:samuelmaddock/electron-browser-shell.git",
   "engines": {

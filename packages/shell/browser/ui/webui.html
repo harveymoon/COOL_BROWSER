@@ -2,14 +2,22 @@
 <html>
   <head>
     <meta charset="utf-8">
-    <title>Shell Browser</title>
+    <title>cool</title>
     <style>
       :root {
-        /* https://colorhunt.co/palette/161920 */
-        --bg-color: #39375b;
-        --text-color: #ececec;
-        --tab-color: #745c97;
-        --toolbar-control-color: #d597ce;
+        /* cool — dark default palette */
+        --bg-color: #0d0d14;
+        --surface-color: #141422;
+        --border-color: #20203a;
+        --hover-color: #26264d;
+        --text-color: #d8d8e6;
+        --text-muted: #a0a0c0;
+        --text-dim: #7a7a99;
+        --tab-color: #141422;
+        --tab-active-color: #26264d;
+        --accent-color: #7c7cff;
+        --accent-glow: #9d7cff;
+        --toolbar-control-color: #a0a0c0;
 
         /* electron-chrome-extensions colors */
         --browser-action-badge-outline: var(--tab-color);
@@ -21,7 +29,7 @@
       }
 
       html {
-        background: var(--tab-color);
+        background: var(--bg-color);
         height: 100%;
         margin: 0;
         padding: 0;
@@ -93,7 +101,7 @@
       }
 
       .tab[data-active] {
-        background: var(--tab-color);
+        background: var(--tab-active-color);
       }
 
       .tab .favicon[src] {
@@ -173,7 +181,8 @@
 
       .toolbar {
         height: 1.875rem;
-        background-color: var(--tab-color);
+        background-color: var(--surface-color);
+        border-bottom: 1px solid var(--border-color);
         display: flex;
         align-items: center;
         padding: 0.2rem 0.5rem;
@@ -194,10 +203,14 @@
         height: 100%;
         background: var(--bg-color);
         color: var(--text-color);
-        border: none;
+        border: 1px solid var(--border-color);
         border-radius: 2rem;
-        padding: 0 0.5rem;
+        padding: 0 0.75rem;
         outline: none;
+        transition: border-color 120ms ease;
+      }
+      .address-bar input:focus {
+        border-color: var(--accent-color);
       }
 
       .toolbar .control {
