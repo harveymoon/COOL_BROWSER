@@ -59,3 +59,19 @@ input {
     opacity: 1;
   }
 }
+
+/* electron-chrome-extensions renders <browser-action-list> with its own
+ * shadow DOM. Its default action button sizes don't match our 26x26
+ * built-in toolbar icons; expose CSS shadow parts to bring them in
+ * line so extension icons read at the same visual weight as star /
+ * downloads / settings / etc. */
+browser-action-list::part(action) {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  padding: 0;
+  margin: 0;
+}
+browser-action-list::part(action):hover {
+  background: #1c1c33;
+}

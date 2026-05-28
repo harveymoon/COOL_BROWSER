@@ -4,6 +4,29 @@ export type TimeWindow = 'all' | 'today' | 'week' | 'month' | 'quarter' | 'year'
 
 export type NodeScale = 'count' | 'duration' | 'recency'
 
+export type ColorBy = 'domain' | 'tag' | 'topic' | 'source' | 'none'
+export type HeatmapColorBy = 'domain' | 'tag' | 'topic' | 'source'
+
+export interface ClustersFilter {
+  /** Layout-influence sliders: 0..1 multiplier on each axis's centroid
+   * pull. Independent and additive — composable mental model is
+   * "how strongly does X organize the layout". Domain at 1 = wheel
+   * organization (current default). Topic at 1 = topics dominate. */
+  domainStrength: number
+  tagStrength: number
+  topicStrength: number
+  /** Single source of truth for what palette paints node fill. 'source'
+   * colors each node by whichever centroid is pulling it hardest. */
+  colorBy: ColorBy
+  /** Background reveal — colored bubbles behind nodes. */
+  heatmap: boolean
+  heatmapColorBy: HeatmapColorBy
+  /** Thin dashed teal edges between strongly-similar pages. */
+  showSemanticEdges: boolean
+  edgeThreshold: number
+  edgesPerPage: number
+}
+
 export interface GraphFilters {
   time: TimeWindow
   starredOnly: boolean
@@ -21,11 +44,33 @@ export interface GraphFilters {
   nodeScale: NodeScale
   /** Render queued visits as hollow nodes. Off = hide them entirely. */
   showQueued: boolean
+  /** Render edges between nodes. Off ALSO weakens the link-spring
+   * force in d3sim, so nodes float freely and the domain / tag /
+   * topic centroid pulls dominate the layout. Useful for seeing the
+   * semantic clusters without the visual / physical clutter of all
+   * the nav / spawn / search edges. */
+  showEdges: boolean
   /** When `time === 'custom'`, these bound the window. 0 means "open-ended"
    * (no lower bound for sinceMs, "now" for untilMs). For presets the values
    * are still set so the date pickers can reflect the current range. */
   customSinceMs: number
   customUntilMs: number
+  /** Composable layout / color / heatmap controls. Replaces the old
+   * `semantics` field — splits the conflated mode/tint behaviors into
+   * independent axes. */
+  clusters: ClustersFilter
+}
+
+export const DEFAULT_CLUSTERS: ClustersFilter = {
+  domainStrength: 1,
+  tagStrength: 1,
+  topicStrength: 0,
+  colorBy: 'domain',
+  heatmap: false,
+  heatmapColorBy: 'source',
+  showSemanticEdges: false,
+  edgeThreshold: 0.65,
+  edgesPerPage: 3,
 }
 
 export const EMPTY_FILTERS: GraphFilters = {
@@ -37,8 +82,10 @@ export const EMPTY_FILTERS: GraphFilters = {
   search: '',
   nodeScale: 'count',
   showQueued: true,
+  showEdges: true,
   customSinceMs: 0,
   customUntilMs: 0,
+  clusters: DEFAULT_CLUSTERS,
 }
 
 /**

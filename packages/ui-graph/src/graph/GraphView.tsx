@@ -5,7 +5,8 @@ import { EdgeArrowProgram } from 'sigma/rendering'
 import forceAtlas2 from 'graphology-layout-forceatlas2'
 import noverlap from 'graphology-layout-noverlap'
 import { createNodeImageProgram } from '@sigma/node-image'
-import { createPhysicsSim, type PhysicsSim } from './d3sim'
+import { createPhysicsSim, dominantSource, type PhysicsSim } from './d3sim'
+import type { ClustersFilter, ColorBy } from './filters'
 import type { Lens } from './lens'
 import type { ApiClient, ApiVisit } from '../api/useApi'
 import { useApiEvents } from '../api/useApiEvents'
@@ -20,6 +21,7 @@ import {
   setPosition as savePosition,
 } from './positions'
 import { FilterPanel } from './FilterPanel'
+import { ClustersPanel } from './ClustersPanel'
 import {
   EMPTY_FILTERS,
   applyFilters,
@@ -64,6 +66,21 @@ export function GraphView({ lens, api, overlay = false }: Props) {
   const [counts, setCounts] = useState<{ nodes: number; edges: number }>({ nodes: 0, edges: 0 })
   const [menu, setMenu] = useState<MenuState | null>(null)
   const [starred, setStarred] = useState<Set<string>>(new Set())
+  // Mirror starred into a ref so the sigma nodeReducer (which closes
+  // over the original render scope) can see the latest set without
+  // resubscribing whenever a star is toggled.
+  const starredRef = useRef(starred)
+  starredRef.current = starred
+
+  // Page → topic assignments + similarity edges from the semantic
+  // index. Refetched whenever a new clustering lands (recluster /
+  // backfill done) or whenever the user flips into / out of semantic
+  // modes. Kept in state so node-attr builds + edge builds both see
+  // the same snapshot.
+  const [topicAssignments, setTopicAssignments] = useState<Map<string, string>>(new Map())
+  const [semanticEdges, setSemanticEdges] = useState<
+    Array<{ from: string; to: string; score: number }>
+  >([])
   const [sessionCount, setSessionCount] = useState(0)
   const [reloadTick, setReloadTick] = useState(0)
   const [inspectingPageId, setInspectingPageId] = useState<string | null>(null)
@@ -75,7 +92,14 @@ export function GraphView({ lens, api, overlay = false }: Props) {
   const [loadedVisitCount, setLoadedVisitCount] = useState(0)
   // Domain heatmap toggle — owned by the floating FilterPanel. Bubbles
   // render in a canvas behind sigma at z=5.
-  const [heatmapOn, setHeatmapOn] = useState(false)
+  // Heatmap toggle is now part of filters.clusters; this derived
+  // boolean is what existing render paths key off.
+  const heatmapOn = filters.clusters.heatmap
+  const setHeatmapOn = (on: boolean) =>
+    setFilters((prev) => ({
+      ...prev,
+      clusters: { ...prev.clusters, heatmap: on },
+    }))
   const heatmapCanvasRef = useRef<HTMLCanvasElement | null>(null)
   // Perf hint: when the visit count is large enough to slow down the
   // physics sim, offer a one-click "shrink window by 1/4" action. We don't
@@ -96,12 +120,26 @@ export function GraphView({ lens, api, overlay = false }: Props) {
   const [queuedRings, setQueuedRings] = useState<
     Array<{ id: string; cx: number; cy: number; r: number }>
   >([])
+  // Thin yellow outline around starred (favorite) nodes. The node
+  // itself keeps its natural color (domain/topic/tag) — the ring is
+  // the only "this is starred" visual marker. Less disruptive than
+  // the previous "everything yellow" treatment.
+  const [starredRings, setStarredRings] = useState<
+    Array<{ id: string; cx: number; cy: number; r: number }>
+  >([])
   // Search query held in a ref so Sigma reducers can read the latest value
   // without us recreating the reducers on every keystroke.
   const searchRef = useRef<string>(filters.search.toLowerCase())
   searchRef.current = filters.search.toLowerCase()
   const bunchRef = useRef<boolean>(bunch)
   bunchRef.current = bunch
+  const showEdgesRef = useRef<boolean>(filters.showEdges)
+  showEdgesRef.current = filters.showEdges
+  // Clusters config mirrored into a ref so per-frame reducers /
+  // painters can read the latest user choice without re-creating
+  // sigma's handlers.
+  const clustersRef = useRef(filters.clusters)
+  clustersRef.current = filters.clusters
   // Sigma boot effect populates this so data-load effects can re-kick the
   // physics simulation whenever nodes change.
   const kickPhysicsRef = useRef<(() => void) | null>(null)
@@ -194,6 +232,29 @@ export function GraphView({ lens, api, overlay = false }: Props) {
       // being recreated on every keystroke.
       nodeReducer: (_node, attrs) => {
         const q = searchRef.current
+        // Tab-cycle highlight wins over everything else — the user
+        // pressed Tab to focus this specific node; render it with
+        // the accent halo + larger size so they can spot it
+        // immediately in a crowded view.
+        if (attrs.tabHighlighted) {
+          return {
+            ...attrs,
+            highlighted: true,
+            size: (attrs.size as number) * 1.7,
+            color: 'var(--cool-accent, #7c7cff)',
+            zIndex: 10,
+          }
+        }
+        // Live color-by override. The desiredNodes loop bakes in
+        // a snapshot color, but colorBy='source' needs to reflect
+        // the user's current strength sliders + the node's current
+        // position. Recompute per frame using clustersRef so a
+        // slider drag updates fills instantly.
+        const c = clustersRef.current
+        if (!attrs.isActive && !attrs.isQueued && c) {
+          const liveColor = computeLiveNodeColor(c, attrs)
+          if (liveColor) return { ...attrs, color: liveColor }
+        }
         // Zoom-aware label cull: when zoomed far out (sigma's camera.ratio
         // is > 1 when zoomed out) labels swarm and become noise. Hide them
         // entirely in that range — hover still surfaces them via the dark
@@ -201,6 +262,23 @@ export function GraphView({ lens, api, overlay = false }: Props) {
         const ratio = sigmaRef.current?.getCamera().ratio ?? 1
         const overviewZoom = ratio > 2.5
         const stripLabel = overviewZoom && !attrs.highlighted
+        // Favorites-only filter (overlay mode): drop everything the
+        // user hasn't explicitly starred. Wins over the search match
+        // logic — if you want ONLY favorites, even a search hit on a
+        // non-favorite should stay hidden.
+        if (bunchRef.current && bunchFavoritesOnlyRef.current) {
+          const pageId = (attrs.pageId as string | undefined) ?? ''
+          if (pageId && !starredRef.current.has(pageId)) {
+            return {
+              ...attrs,
+              color: '#1a1a28',
+              label: '',
+              size: 0,
+              type: undefined,
+              image: undefined,
+            }
+          }
+        }
         // Bunch mode + active search: balloon matches, fade misses.
         if (bunchRef.current && q) {
           if (nodeMatches(attrs, q)) {
@@ -219,6 +297,15 @@ export function GraphView({ lens, api, overlay = false }: Props) {
             image: undefined,
           }
         }
+        // Favorites-only with no search: balloon the favorites that
+        // remain visible so they read clearly against the empty stage.
+        if (bunchRef.current && bunchFavoritesOnlyRef.current) {
+          return {
+            ...attrs,
+            size: (attrs.size as number) * 1.6,
+            ...(stripLabel ? { label: '' } : null),
+          }
+        }
         if (!q) return stripLabel ? { ...attrs, label: '' } : attrs
         if (nodeMatches(attrs, q)) {
           return stripLabel ? { ...attrs, label: '' } : attrs
@@ -233,6 +320,10 @@ export function GraphView({ lens, api, overlay = false }: Props) {
         }
       },
       edgeReducer: (edge, attrs) => {
+        // Show-edges toggle wins: when off, hide every edge entirely
+        // so the canvas shows only nodes — the layout itself reflects
+        // semantics via the centroid pulls.
+        if (!showEdgesRef.current) return { ...attrs, hidden: true }
         const q = searchRef.current
         if (!q) return attrs
         const sAttrs = graph.getNodeAttributes(graph.source(edge))
@@ -323,6 +414,7 @@ export function GraphView({ lens, api, overlay = false }: Props) {
       if (!s) return
       const rings: Array<{ id: string; cx: number; cy: number; r: number }> = []
       const queued: Array<{ id: string; cx: number; cy: number; r: number }> = []
+      const starredR: Array<{ id: string; cx: number; cy: number; r: number }> = []
       graph.forEachNode((id, attrs) => {
         const display = s.getNodeDisplayData(id)
         if (!display) return
@@ -333,9 +425,16 @@ export function GraphView({ lens, api, overlay = false }: Props) {
         } else if (attrs.isQueued) {
           queued.push({ id, cx: x, cy: y, r: rendered + 1.5 })
         }
+        // Starred can compose with any of the above; the yellow
+        // outline sits at the same radius regardless so it stays
+        // visible without competing with the active glow.
+        if (attrs.isStarred && !attrs.isQueued) {
+          starredR.push({ id, cx: x, cy: y, r: rendered + 2 })
+        }
       })
       setActiveRings(rings)
       setQueuedRings(queued)
+      setStarredRings(starredR)
     }
     sigma.on('afterRender', recomputeRings)
 
@@ -489,6 +588,13 @@ export function GraphView({ lens, api, overlay = false }: Props) {
       simRef.current = createPhysicsSim(graph, {
         onTick: () => sigma.scheduleRefresh(),
         bunchCenter: bunch,
+        // Three independent layout-influence axes, each 0..1.
+        domainStrength: filters.clusters.domainStrength,
+        tagStrength: filters.clusters.tagStrength,
+        topicStrength: filters.clusters.topicStrength,
+        // Edges-off mode disables the link springs entirely so domain /
+        // tag / topic centroid pulls dominate the layout.
+        linkStrengthMultiplier: filters.showEdges ? 1 : 0,
       })
     }
 
@@ -554,6 +660,64 @@ export function GraphView({ lens, api, overlay = false }: Props) {
     setPerfHint({ shown: false, dismissedFor: perfKey })
   }, [filters, perfKey])
 
+  // Semantics fetch: page→topic assignments + similarity edges from
+  // the local index. Runs whenever the user picks a semantic mode or
+  // switches into / out of the Topic lens, plus when `reloadTick`
+  // bumps (so Settings → Recluster picks up).
+  // We need semantic assignments whenever ANY of: (a) color or
+  // heatmap reads topic, (b) similarity edges are on, (c) the
+  // dominantSource calc could choose 'topic' (i.e. topic axis has
+  // any strength). Cheaper to fetch once whenever any topic effect
+  // could light up.
+  const wantsSemantics =
+    filters.clusters.topicStrength > 0 ||
+    filters.clusters.colorBy === 'topic' ||
+    filters.clusters.colorBy === 'source' ||
+    filters.clusters.heatmapColorBy === 'topic' ||
+    filters.clusters.heatmapColorBy === 'source' ||
+    filters.clusters.showSemanticEdges
+  const wantsSemanticEdges = filters.clusters.showSemanticEdges
+  useEffect(() => {
+    let cancelled = false
+    if (!wantsSemantics) {
+      setTopicAssignments(new Map())
+      setSemanticEdges([])
+      return
+    }
+    async function load() {
+      try {
+        const assignments = await api.semanticsAssignments()
+        if (cancelled) return
+        const m = new Map<string, string>()
+        for (const a of assignments) m.set(a.page_id, a.topic_id)
+        setTopicAssignments(m)
+        if (wantsSemanticEdges) {
+          const edges = await api.semanticsEdges({
+            threshold: filters.clusters.edgeThreshold,
+            topK: filters.clusters.edgesPerPage,
+          })
+          if (cancelled) return
+          setSemanticEdges(edges)
+        } else {
+          setSemanticEdges([])
+        }
+      } catch (err) {
+        if (!cancelled) console.warn('[ui-graph] semantics fetch failed', err)
+      }
+    }
+    load()
+    return () => {
+      cancelled = true
+    }
+  }, [
+    api,
+    wantsSemantics,
+    wantsSemanticEdges,
+    filters.clusters.edgeThreshold,
+    filters.clusters.edgesPerPage,
+    reloadTick,
+  ])
+
   // Pull data + populate graph whenever lens changes.
   useEffect(() => {
     let cancelled = false
@@ -571,8 +735,10 @@ export function GraphView({ lens, api, overlay = false }: Props) {
       if (cancelled) return
       // Defense-in-depth: filter cool's own infra URLs from the rendered graph
       // even if backend exclusions weren't seeded when this visit was logged.
+      // Scoped to port 17745 only — local dev work on other localhost ports
+      // (Vite/Next/Django/etc.) should still appear in the graph.
       const visitsRaw = [...active, ...previous, ...queued].filter(
-        (v) => !/^https?:\/\/(127\.0\.0\.1|localhost):\d+\//.test(v.canonical_url),
+        (v) => !/^https?:\/\/(127\.0\.0\.1|localhost):17745\//.test(v.canonical_url),
       )
       // Populate filter sources from the FULL visit set (so picker shows all
       // options even when filters are narrow), then apply filters for render.
@@ -612,6 +778,16 @@ export function GraphView({ lens, api, overlay = false }: Props) {
       } else if (lens === 'live') {
         renderVisits = visits.filter((v) => activeByPageId.has(v.page_id))
       }
+
+      // Canonical "is this page starred" set, derived from the raw
+      // pre-filter visits so a starred page survives even if filter
+      // narrowing dropped its row (e.g. time window cut the starred
+      // page's only visit row that fell outside the range). The Quiet
+      // slider and the thread-prune both consult this set so a star
+      // is always an exemption regardless of which visit row makes
+      // it into renderVisits.
+      const starredPageIds = new Set<string>()
+      for (const v of visitsRaw) if (v.starred) starredPageIds.add(v.page_id)
 
       // Discovery quiet filter: if every page in a connected "thread"
       // (component via parent_visit_id chains) is quiet (dwell < threshold,
@@ -653,7 +829,7 @@ export function GraphView({ lens, api, overlay = false }: Props) {
           const root = find(v.page_id)
           if (interesting.get(root)) continue
           const isActive = activeByPageId.has(v.page_id)
-          const isStarred = !!v.starred
+          const isStarred = starredPageIds.has(v.page_id)
           const meets = (v.total_dwell_ms ?? 0) >= filters.minDwellMs
           if (isActive || isStarred || meets) interesting.set(root, true)
         }
@@ -689,21 +865,59 @@ export function GraphView({ lens, api, overlay = false }: Props) {
         if (!hasChild.has(v.id)) continue
         passthroughIds.add(v.id)
       }
+      // Quiet-as-hidden: pages whose total dwell is below the user's
+      // Quiet threshold AND aren't otherwise interesting get hidden
+      // from the graph entirely (instead of just shrunk to a dot).
+      // We add their visit ids to passthroughIds so the existing
+      // resolver re-parents their children through them; a separate
+      // `quietVisitIds` set lets us tag the resulting edge as having
+      // crossed quiet territory so the renderer can dim it. ALL of
+      // this is view-state only — the visit's actual parent_visit_id
+      // in the DB never changes.
+      const quietPageIds = new Set<string>()
+      if (filters.minDwellMs > 0) {
+        for (const v of renderVisits) {
+          const isActive = activeByPageId.has(v.page_id)
+          const isStarred = starredPageIds.has(v.page_id) || !!v.starred
+          const isQueued = !!v.is_queued && !isActive
+          if (
+            !isActive &&
+            !isStarred &&
+            !isQueued &&
+            (v.total_dwell_ms ?? 0) < filters.minDwellMs
+          ) {
+            quietPageIds.add(v.page_id)
+          }
+        }
+      }
+      const quietVisitIds = new Set<string>()
+      for (const v of renderVisits) {
+        if (quietPageIds.has(v.page_id)) {
+          quietVisitIds.add(v.id)
+          passthroughIds.add(v.id)
+        }
+      }
       // Walk up through passthroughs to find the first visible ancestor.
       // Returns the surviving parent + the kind the rerouted edge should
       // wear (the kind on the first squashed hop — i.e. the original click).
-      function resolveVisibleParent(
-        v: ApiVisit,
-      ): { parent: ApiVisit; kind: NonNullable<ApiVisit['parent_kind']> } | null {
+      // `throughQuiet` is true when the walk crossed at least one quiet
+      // visit, so the edge renderer can render dimmer / thinner.
+      function resolveVisibleParent(v: ApiVisit): {
+        parent: ApiVisit
+        kind: NonNullable<ApiVisit['parent_kind']>
+        throughQuiet: boolean
+      } | null {
         if (!v.parent_visit_id || !v.parent_kind) return null
         let p = visitById.get(v.parent_visit_id)
         let kind: NonNullable<ApiVisit['parent_kind']> = v.parent_kind
+        let throughQuiet = false
         while (p && passthroughIds.has(p.id)) {
+          if (quietVisitIds.has(p.id)) throughQuiet = true
           if (!p.parent_visit_id || !p.parent_kind) return null
           kind = p.parent_kind
           p = visitById.get(p.parent_visit_id)
         }
-        return p ? { parent: p, kind } : null
+        return p ? { parent: p, kind, throughQuiet } : null
       }
 
       // ---- Build desired node + edge sets (pure data, no mutation yet) ----
@@ -712,7 +926,10 @@ export function GraphView({ lens, api, overlay = false }: Props) {
         if (passthroughIds.has(v.id)) continue
         if (desiredNodes.has(v.page_id)) continue
         const isActive = activeByPageId.has(v.page_id)
-        const isStarred = !!v.starred
+        // Source-of-truth starred check: prefer the page-scoped set
+        // (computed from ALL visits, not just this row) so the per-node
+        // render can never disagree with the thread filter.
+        const isStarred = starredPageIds.has(v.page_id) || !!v.starred
         // Queued visit = link the user marked for later but hasn't opened.
         // Renders hollow (color matches surface, accent ring overlay paints
         // the visible outline). Smaller than regular nodes so they read as
@@ -730,17 +947,30 @@ export function GraphView({ lens, api, overlay = false }: Props) {
           (v.total_dwell_ms ?? 0) < filters.minDwellMs
         const tags = parseTagNames(v.tag_names)
         const primaryTag = tags.size > 0 ? Array.from(tags)[0] : null
+        const topicId = topicAssignments.get(v.page_id) ?? undefined
+        // Pick fill color from the user's `colorBy` choice. Active /
+        // queued still override (they're structural states, not user
+        // preferences). Starred is a yellow outline ring (SVG below),
+        // not a fill — so the user can still see WHICH domain /
+        // topic / tag a starred page belongs to.
         const baseColor = isActive
           ? '#7ce8ff'
           : isQueued
             ? 'rgba(20, 20, 34, 0.0)'
-            : isStarred
-              ? '#ffd166'
-              : lens === 'tag' && primaryTag
-                ? tagColor(primaryTag)
-                : isQuiet
-                  ? '#3a3a55'
-                  : domainColor(v.domain)
+            : lens === 'tag' && primaryTag
+              ? tagColor(primaryTag)
+              : isQuiet
+                ? '#3a3a55'
+                : (pickNodeColor(filters.clusters.colorBy, {
+                    domain: v.domain,
+                    primaryTag,
+                    topicId,
+                    // Source-of-attraction uses the node's CURRENT x/y
+                    // which graphology doesn't have yet on first
+                    // render; default to domain color until the sim
+                    // has settled enough for the source calc to make
+                    // sense.
+                  }) ?? domainColor(v.domain))
         // Active visits render as live thumbnails via the image node program.
         // In Live lens they're much bigger since they're the only nodes.
         const sizeActive = lens === 'live' ? 36 : 22
@@ -751,23 +981,22 @@ export function GraphView({ lens, api, overlay = false }: Props) {
           domain: v.domain,
           tagNames: Array.from(tags),
           primaryTag,
+          topicId,
           pageId: v.page_id,
           // Active/starred override the user-chosen scale so they remain
           // visually privileged. Quiet pages also use the fixed tiny dot.
           // Everything else is driven by filters.nodeScale.
           size: isActive
             ? sizeActive
-            : isStarred
-              ? 9
-              : isQueued
-                ? 5
-                : isQuiet
-                  ? 1.5
-                  : computeNodeSize(filters.nodeScale, {
-                      visit_count: v.visit_count,
-                      total_dwell_ms: v.total_dwell_ms,
-                      opened_at: v.opened_at,
-                    }),
+            : isQueued
+              ? 5
+              : isQuiet
+                ? 1.5
+                : computeNodeSize(filters.nodeScale, {
+                    visit_count: v.visit_count,
+                    total_dwell_ms: v.total_dwell_ms,
+                    opened_at: v.opened_at,
+                  }),
           color: baseColor,
           isActive,
           isStarred,
@@ -841,7 +1070,9 @@ export function GraphView({ lens, api, overlay = false }: Props) {
         { source: string; target: string; attrs: Record<string, unknown> }
       >()
       // Bunch mode = no edges, just a tight cluster of nodes. Edges only
-      // make visual sense in the persistent Constellation layout.
+      // make visual sense in the persistent Constellation layout. Topic
+      // lens also opts out — semantic edges added below are the only
+      // structure that view wants.
       if (!bunch && lens !== 'tag' && lens !== 'live') {
         for (const v of renderVisits) {
           // Skip the visit itself if it was squashed — its children will
@@ -849,7 +1080,7 @@ export function GraphView({ lens, api, overlay = false }: Props) {
           if (passthroughIds.has(v.id)) continue
           const resolved = resolveVisibleParent(v)
           if (!resolved) continue
-          const { parent, kind } = resolved
+          const { parent, kind, throughQuiet } = resolved
           if (!lensWantsEdge(lens, kind)) continue
           if (parent.page_id === v.page_id) continue
           if (!desiredNodes.has(parent.page_id) || !desiredNodes.has(v.page_id)) continue
@@ -871,6 +1102,14 @@ export function GraphView({ lens, api, overlay = false }: Props) {
             edgeColor = '#ffb46e'
             edgeSize = 2
           }
+          // Edges that traversed ≥1 hidden quiet visit get a dimmer,
+          // thinner render so they read as "indirect" — you can tell
+          // these two pages ARE connected without the visual weight
+          // of a primary nav edge.
+          if (throughQuiet) {
+            edgeColor = edgeColor + '88' // ~53% alpha
+            edgeSize = Math.max(0.5, edgeSize * 0.5)
+          }
           desiredEdges.set(edgeId, {
             source: parent.page_id,
             target: v.page_id,
@@ -878,11 +1117,47 @@ export function GraphView({ lens, api, overlay = false }: Props) {
               color: edgeColor,
               size: edgeSize,
               kind,
+              wentThroughQuiet: throughQuiet,
               weight: sameDomain ? 4 : 1,
             },
           })
         }
       }
+      // Semantic similarity edges — added in topic-edges mode, the
+      // Topic lens, or anytime the user explicitly turned on topic
+      // edges in the FilterPanel. Sigma doesn't ship dashed-edge
+      // programs so we use a thin pale-teal line + low z-priority so
+      // they read as "ambient connection" without competing with the
+      // primary nav/spawn edges. Skipped in bunch / live where edges
+      // are never drawn anyway.
+      if (
+        !bunch &&
+        lens !== 'live' &&
+        semanticEdges.length > 0 &&
+        filters.clusters.showSemanticEdges
+      ) {
+        for (const se of semanticEdges) {
+          // Skip edges whose endpoints aren't in the current node set
+          // (filtered out by time/tag/etc).
+          if (!desiredNodes.has(se.from) || !desiredNodes.has(se.to)) continue
+          const a = se.from < se.to ? se.from : se.to
+          const b = se.from < se.to ? se.to : se.from
+          const edgeId = `semantic:${a}-${b}`
+          if (desiredEdges.has(edgeId)) continue
+          desiredEdges.set(edgeId, {
+            source: a,
+            target: b,
+            attrs: {
+              color: '#5dd5c8',
+              size: 0.6 + Math.min(0.6, (se.score - 0.5) * 2),
+              kind: 'semantic',
+              type: 'line',
+              isSemantic: true,
+            },
+          })
+        }
+      }
+
       // Tag lens: clique edge between every pair of pages sharing a tag.
       if (lens === 'tag') {
         const tagToPages = new Map<string, string[]>()
@@ -1055,7 +1330,12 @@ export function GraphView({ lens, api, overlay = false }: Props) {
   }, [inspectingPageId, graph])
 
   // Overlay mode: listen for postMessage from the chrome UI's URL bar so
-  // typing live-filters the graph without a full page reload.
+  // typing live-filters the graph without a full page reload. Also
+  // accepts `cool:filter-starred` from the overlay's ★-only toggle pill
+  // for "show me only the pages I've explicitly saved" focus mode.
+  const [bunchFavoritesOnly, setBunchFavoritesOnly] = useState(false)
+  const bunchFavoritesOnlyRef = useRef(false)
+  bunchFavoritesOnlyRef.current = bunchFavoritesOnly
   useEffect(() => {
     if (!overlay) return
     const onMessage = (e: MessageEvent) => {
@@ -1063,11 +1343,266 @@ export function GraphView({ lens, api, overlay = false }: Props) {
       if (!data || typeof data !== 'object') return
       if (data.type === 'cool:search' && typeof data.q === 'string') {
         setFilters((prev) => (prev.search === data.q ? prev : { ...prev, search: data.q }))
+      } else if (data.type === 'cool:filter-starred' && typeof data.on === 'boolean') {
+        setBunchFavoritesOnly(data.on)
+      } else if (data.type === 'cool:list-mode' && typeof data.on === 'boolean') {
+        setBunchListMode(data.on)
       }
     }
     window.addEventListener('message', onMessage)
     return () => window.removeEventListener('message', onMessage)
   }, [overlay])
+
+  // Bare-key hotkeys for overlay mode. Fired only when keyboard focus
+  // is inside the iframe AND not in a text input — so they don't
+  // intercept while typing in the URL bar or node inspector fields.
+  //   s     = favorites-only filter
+  //   l     = list-mode layout (vertical column, favorites pinned top)
+  //   Tab   = cycle through visible nodes (Shift+Tab to reverse)
+  //   Enter = open the currently tab-selected node
+  // s/l bubble up to the parent chrome so its pill / button state
+  // stays the canonical source of truth; Tab/Enter live entirely
+  // inside the iframe.
+  const [bunchListMode, setBunchListMode] = useState(false)
+  const bunchListModeRef = useRef(false)
+  bunchListModeRef.current = bunchListMode
+  const [tabSelectedIdx, setTabSelectedIdx] = useState<number | null>(null)
+  const tabSelectedIdxRef = useRef<number | null>(null)
+  tabSelectedIdxRef.current = tabSelectedIdx
+
+  // Ordered list of visible node ids used by Tab cycling. In list
+  // mode the ordering matches the column (favorites first); in
+  // bunch mode it matches graphology's iteration order which is
+  // stable per render.
+  const tabOrderRef = useRef<string[]>([])
+  const recomputeTabOrder = useCallback(() => {
+    if (!overlay) {
+      tabOrderRef.current = []
+      return
+    }
+    const items: Array<{ id: string; starred: boolean }> = []
+    graph.forEachNode((id, attrs) => {
+      const pageId = (attrs.pageId as string | undefined) ?? id
+      items.push({ id, starred: starredRef.current.has(pageId) })
+    })
+    items.sort((a, b) => Number(b.starred) - Number(a.starred))
+    tabOrderRef.current = items.map((i) => i.id)
+  }, [graph, overlay])
+
+  // Clear the tab-selection halo on the previously-highlighted node,
+  // then set it on the new one. Sigma's nodeReducer already paints
+  // `highlighted` differently — reusing that attr keeps styling
+  // consistent.
+  const applyTabHighlight = useCallback(
+    (idx: number | null) => {
+      // Wipe all highlights first.
+      graph.forEachNode((id) => {
+        if (graph.getNodeAttribute(id, 'tabHighlighted')) {
+          graph.setNodeAttribute(id, 'tabHighlighted', false)
+        }
+      })
+      if (idx == null) return
+      const id = tabOrderRef.current[idx]
+      if (!id) return
+      graph.setNodeAttribute(id, 'tabHighlighted', true)
+      // Pan the camera to the selected node so it's centered. In list
+      // mode this scrolls the column; in bunch mode it shifts focus
+      // to the chosen cluster member.
+      try {
+        const sigma = sigmaRef.current
+        if (!sigma) return
+        const x = graph.getNodeAttribute(id, 'x') as number | undefined
+        const y = graph.getNodeAttribute(id, 'y') as number | undefined
+        if (typeof x !== 'number' || typeof y !== 'number') return
+        const display = sigma.graphToViewport({ x, y })
+        const cam = sigma.getCamera()
+        // Convert viewport back to camera coords to figure out where
+        // to pan; simplest is to use animate with x/y in graph units
+        // mapped to camera-normalized units. Sigma's camera animate
+        // takes normalized x/y in [0,1]. Compute by reverse of
+        // graphToViewport. For simplicity, just shift camera by the
+        // delta from screen center to the node's screen position.
+        const w = sigma.getContainer().offsetWidth
+        const h = sigma.getContainer().offsetHeight
+        const dx = (display.x - w / 2) / w
+        const dy = (display.y - h / 2) / h
+        cam.animate({ x: cam.x + dx * cam.ratio, y: cam.y + dy * cam.ratio }, { duration: 250 })
+      } catch {
+        /* sigma may not be ready */
+      }
+      sigmaRef.current?.refresh()
+    },
+    [graph],
+  )
+
+  useEffect(() => {
+    if (!overlay) return
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null
+      const tag = t?.tagName
+      const inInput = tag === 'INPUT' || tag === 'TEXTAREA' || t?.isContentEditable
+      if (e.key === 'Tab') {
+        // Tab works even with the URL bar in the parent focused
+        // because the keydown reaches the iframe via DOM bubbling
+        // when the iframe has focus. Skip if a node-inspector text
+        // input is focused inside the iframe (rare in bunch mode).
+        if (inInput) return
+        if (e.ctrlKey || e.metaKey || e.altKey) return
+        e.preventDefault()
+        recomputeTabOrder()
+        const list = tabOrderRef.current
+        if (list.length === 0) return
+        const cur = tabSelectedIdxRef.current
+        const step = e.shiftKey ? -1 : 1
+        const next =
+          cur == null
+            ? step === 1
+              ? 0
+              : list.length - 1
+            : (cur + step + list.length) % list.length
+        setTabSelectedIdx(next)
+        applyTabHighlight(next)
+        return
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey) return
+      if (inInput) return
+      if (e.key === 'Enter') {
+        const cur = tabSelectedIdxRef.current
+        if (cur == null) return
+        const id = tabOrderRef.current[cur]
+        if (!id) return
+        const url = graph.getNodeAttribute(id, 'url') as string | undefined
+        if (!url) return
+        e.preventDefault()
+        openVisit(url)
+        return
+      }
+      if (e.key === 'Escape') {
+        if (tabSelectedIdxRef.current != null) {
+          e.preventDefault()
+          setTabSelectedIdx(null)
+          applyTabHighlight(null)
+        }
+        return
+      }
+      if (e.key === 's' || e.key === 'S') {
+        e.preventDefault()
+        try {
+          window.parent?.postMessage({ type: 'cool:request-toggle-favorites' }, '*')
+        } catch {
+          /* no parent */
+        }
+      } else if (e.key === 'l' || e.key === 'L') {
+        e.preventDefault()
+        try {
+          window.parent?.postMessage({ type: 'cool:request-toggle-list-mode' }, '*')
+        } catch {
+          /* no parent */
+        }
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [overlay, recomputeTabOrder, applyTabHighlight, graph, openVisit])
+
+  // Reset tab selection whenever the user types — picking a new
+  // selection from the existing one is confusing.
+  useEffect(() => {
+    setTabSelectedIdx(null)
+    applyTabHighlight(null)
+  }, [filters.search, bunchFavoritesOnly, bunchListMode, applyTabHighlight])
+
+  // Re-run sigma's reducers when the favorites toggle flips so the
+  // dimmed/restored nodes redraw without waiting on the next frame.
+  useEffect(() => {
+    sigmaRef.current?.refresh()
+  }, [bunchFavoritesOnly])
+
+  // Show-edges toggle: drop link-spring strength to 0 so domain /
+  // tag / topic centroid pulls dominate, and refresh sigma so the
+  // edgeReducer hides them visually.
+  useEffect(() => {
+    simRef.current?.setLinkStrength(filters.showEdges ? 1 : 0)
+    sigmaRef.current?.refresh()
+  }, [filters.showEdges])
+
+  // Cluster strength slider changes (domain / tag / topic): push live
+  // into the sim so the layout reorganizes instantly. Same kick on
+  // every slider drag — no need for the user to wiggle a node first.
+  useEffect(() => {
+    const sim = simRef.current
+    if (!sim) return
+    sim.setStrengths({
+      domain: filters.clusters.domainStrength,
+      tag: filters.clusters.tagStrength,
+      topic: filters.clusters.topicStrength,
+    })
+  }, [
+    filters.clusters.domainStrength,
+    filters.clusters.tagStrength,
+    filters.clusters.topicStrength,
+  ])
+  // Color-by changes: poke sigma so the nodeReducer recomputes fills.
+  useEffect(() => {
+    sigmaRef.current?.refresh()
+  }, [filters.clusters.colorBy])
+
+  // List-mode column layout. When on, compute target Y per visible
+  // node (starred first, then by stable id order), write listY into
+  // graphology, then ask the sim to swap into list-mode forces. When
+  // off, clear listY and ask the sim to restore bunch forces.
+  useEffect(() => {
+    if (!overlay) return
+    const sim = simRef.current
+    if (!sim) return
+    if (bunchListMode) {
+      const items: Array<{ id: string; starred: boolean }> = []
+      graph.forEachNode((id, attrs) => {
+        const pageId = (attrs.pageId as string | undefined) ?? id
+        items.push({ id, starred: starredRef.current.has(pageId) })
+      })
+      // Stable sort: starred first, otherwise keep iteration order.
+      items.sort((a, b) => Number(b.starred) - Number(a.starred))
+      // Tighter spacing now that we know up-front this column needs to
+      // fit in the viewport — 30 felt sparse with the default zoom.
+      const spacing = 18
+      const cy = ((items.length - 1) * spacing) / 2
+      items.forEach((it, i) => {
+        // Sigma's Y axis: positive = UP on screen. Index 0 (favorite)
+        // should get the most positive listY so it lands at the top
+        // of the column; the last item gets the most negative.
+        graph.setNodeAttribute(it.id, 'listY', cy - i * spacing)
+      })
+      sim.sync({ structural: false })
+      sim.setListMode(true)
+      // Sigma's animatedReset returns to default (ratio=1, x=0.5,
+      // y=0.5) which is "fit everything" against the CURRENT node
+      // positions. But the nodes are still mid-transition right now
+      // — fitting at this moment fits the cluster, not the column.
+      // Schedule a second reset once the column is mostly formed so
+      // the camera ends up framing the final layout.
+      try {
+        sigmaRef.current?.getCamera().animatedReset({ duration: 250 })
+      } catch {
+        /* ignore */
+      }
+      const settleFit = setTimeout(() => {
+        try {
+          sigmaRef.current?.refresh()
+          sigmaRef.current?.getCamera().animatedReset({ duration: 600 })
+        } catch {
+          /* sigma may be gone */
+        }
+      }, 1200)
+      return () => clearTimeout(settleFit)
+    } else {
+      graph.forEachNode((id) => {
+        graph.setNodeAttribute(id, 'listY', null)
+      })
+      sim.sync({ structural: false })
+      sim.setListMode(false)
+    }
+  }, [bunchListMode, overlay, graph])
 
   // Heatmap toggle bridge — chrome posts `cool:heatmap` from its consolidated
   // toolbar. Always-on listener so it works in both embedded and standalone
@@ -1126,6 +1661,15 @@ export function GraphView({ lens, api, overlay = false }: Props) {
       // "field" instead of staying a thin halo. ratio<1 = zoomed in.
       const ratio = sg.getCamera().ratio || 1
       const blobRadius = Math.max(18, Math.min(180, 35 / ratio))
+      // Heatmap color choice is read fresh each frame from clustersRef
+      // so slider drags update the visualization live.
+      const cfg = clustersRef.current
+      const mode = cfg.heatmapColorBy
+      const strengths = {
+        domain: cfg.domainStrength,
+        tag: cfg.tagStrength,
+        topic: cfg.topicStrength,
+      }
       graph.forEachNode((_id, attrs) => {
         const domain = typeof attrs.domain === 'string' ? attrs.domain : undefined
         if (!domain) return
@@ -1133,7 +1677,27 @@ export function GraphView({ lens, api, overlay = false }: Props) {
         const gy = typeof attrs.y === 'number' ? attrs.y : null
         if (gx == null || gy == null) return
         const v = sg.graphToViewport({ x: gx, y: gy })
-        const color = domainColor(domain)
+        const primaryTag = (attrs.primaryTag as string | null | undefined) ?? null
+        const topicId = (attrs.topicId as string | undefined) ?? undefined
+        let color: string
+        if (mode === 'source') {
+          const src = dominantSource(
+            { x: gx, y: gy, domain, primaryTag: primaryTag ?? undefined, topicId },
+            strengths,
+          )
+          color =
+            src === 'tag' && primaryTag
+              ? tagColor(primaryTag)
+              : src === 'topic' && topicId
+                ? topicColor(topicId)
+                : domainColor(domain) // 'domain' or fallback when no axis pulls
+        } else if (mode === 'tag') {
+          color = primaryTag ? tagColor(primaryTag) : domainColor(domain)
+        } else if (mode === 'topic') {
+          color = topicId ? topicColor(topicId) : domainColor(domain)
+        } else {
+          color = domainColor(domain)
+        }
         const grad = ctx.createRadialGradient(v.x, v.y, 0, v.x, v.y, blobRadius)
         grad.addColorStop(0, hexWithAlpha(color, 0.18))
         grad.addColorStop(0.6, hexWithAlpha(color, 0.08))
@@ -1182,24 +1746,36 @@ export function GraphView({ lens, api, overlay = false }: Props) {
   return (
     <>
       {!overlay && (
-        <div
-          style={{
-            position: 'absolute',
-            top: 12,
-            left: 12,
-            zIndex: 70,
-          }}
-        >
-          <FilterPanel
-            filters={filters}
-            onChange={setFilters}
-            availableDomains={availableDomains}
-            availableTags={availableTags}
-            loadedCount={loadedVisitCount}
-            heatmapOn={heatmapOn}
-            onHeatmapChange={setHeatmapOn}
-          />
-        </div>
+        <>
+          <div
+            style={{
+              position: 'absolute',
+              top: 12,
+              left: 12,
+              zIndex: 70,
+            }}
+          >
+            <FilterPanel
+              filters={filters}
+              onChange={setFilters}
+              availableDomains={availableDomains}
+              availableTags={availableTags}
+              loadedCount={loadedVisitCount}
+              heatmapOn={heatmapOn}
+              onHeatmapChange={setHeatmapOn}
+            />
+          </div>
+          <div
+            style={{
+              position: 'absolute',
+              top: 12,
+              right: 12,
+              zIndex: 70,
+            }}
+          >
+            <ClustersPanel api={api} filters={filters} onChange={setFilters} />
+          </div>
+        </>
       )}
       <div ref={containerRef} style={{ position: 'absolute', inset: 0, zIndex: 10 }} />
       {/* Domain heatmap — sits BEHIND sigma (z=5) so nodes + edges stay
@@ -1249,6 +1825,18 @@ export function GraphView({ lens, api, overlay = false }: Props) {
             stroke="var(--cool-accent, #7c7cff)"
             strokeWidth={1.5}
             opacity={0.75}
+          />
+        ))}
+        {starredRings.map((r) => (
+          <circle
+            key={`star-${r.id}`}
+            cx={r.cx}
+            cy={r.cy}
+            r={r.r}
+            fill="none"
+            stroke="#ffd166"
+            strokeWidth={1.5}
+            opacity={0.95}
           />
         ))}
       </svg>
@@ -1600,6 +2188,82 @@ function tagColor(tag: string): string {
   let h = 0
   for (let i = 0; i < tag.length; i++) h = (h * 33 + tag.charCodeAt(i)) >>> 0
   return TAG_PALETTE[h % TAG_PALETTE.length]
+}
+
+// Topic palette — distinct from tag palette so the two never visually
+// merge when both lenses are on. Greens / teals / blues lean since
+// they're under-used in the rest of the chrome.
+const TOPIC_PALETTE = [
+  '#5dd5c8',
+  '#7cb6ff',
+  '#a8e063',
+  '#ff9ec0',
+  '#ffae5c',
+  '#a89cff',
+  '#3ec98f',
+  '#ffd166',
+  '#e88ad1',
+  '#ff7c8a',
+  '#bdb2ff',
+  '#90e0ef',
+]
+function topicColor(topicId: string): string {
+  let h = 0
+  for (let i = 0; i < topicId.length; i++) h = (h * 33 + topicId.charCodeAt(i)) >>> 0
+  return TOPIC_PALETTE[h % TOPIC_PALETTE.length]
+}
+
+/**
+ * Pick the node fill color from the user's `colorBy` choice given a
+ * node's static membership attributes (domain / primaryTag / topicId).
+ * Returns null when `colorBy === 'source'` since that requires the
+ * node's current position — the caller falls back to domain.
+ */
+function pickNodeColor(
+  colorBy: ColorBy,
+  attrs: { domain: string; primaryTag: string | null; topicId: string | undefined },
+): string | null {
+  switch (colorBy) {
+    case 'domain':
+      return domainColor(attrs.domain)
+    case 'tag':
+      return attrs.primaryTag ? tagColor(attrs.primaryTag) : domainColor(attrs.domain)
+    case 'topic':
+      return attrs.topicId ? topicColor(attrs.topicId) : domainColor(attrs.domain)
+    case 'none':
+      return '#3a3a55'
+    case 'source':
+      // Computed per-frame in nodeReducer; null tells caller to fall back.
+      return null
+  }
+}
+
+/**
+ * Per-frame color override used by the sigma nodeReducer. Only fires
+ * for color modes that depend on live state (currently just 'source').
+ * Other modes don't need a live override because their color is
+ * baked into the node attrs at desiredNodes build time.
+ */
+function computeLiveNodeColor(c: ClustersFilter, attrs: Record<string, unknown>): string | null {
+  if (c.colorBy !== 'source') return null
+  const domain = (attrs.domain as string | undefined) ?? ''
+  const primaryTag = (attrs.primaryTag as string | null | undefined) ?? null
+  const topicId = (attrs.topicId as string | undefined) ?? undefined
+  const x = attrs.x as number | undefined
+  const y = attrs.y as number | undefined
+  if (typeof x !== 'number' || typeof y !== 'number') return null
+  const src = dominantSource(
+    { x, y, domain, primaryTag: primaryTag ?? undefined, topicId },
+    {
+      domain: c.domainStrength,
+      tag: c.tagStrength,
+      topic: c.topicStrength,
+    },
+  )
+  if (src === 'domain') return domainColor(domain)
+  if (src === 'tag' && primaryTag) return tagColor(primaryTag)
+  if (src === 'topic' && topicId) return topicColor(topicId)
+  return domainColor(domain) // no axis pulls — neutral default
 }
 
 export type { ApiVisit }

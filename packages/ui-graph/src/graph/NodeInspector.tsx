@@ -1,5 +1,11 @@
 import { useEffect, useState, useCallback, useMemo, type FormEvent } from 'react'
-import type { ApiClient, ApiPageDetail, ApiVisitForPage, ApiTag } from '../api/useApi'
+import type {
+  ApiClient,
+  ApiPageDetail,
+  ApiVisitForPage,
+  ApiTag,
+  ApiSimilarPage,
+} from '../api/useApi'
 import { suggestTags } from './suggestTags'
 
 interface Props {
@@ -20,6 +26,26 @@ export function NodeInspector({ api, pageId, onClose, onChange, availableTags = 
   // Index of the currently highlighted match in the fuzzy dropdown. -1 means
   // "no highlight" — Enter submits the literal input as a new tag.
   const [highlightIdx, setHighlightIdx] = useState(-1)
+  // Semantic neighbors. Populated lazily; empty list when semantics
+  // indexing is disabled or this page has no embedding yet — section
+  // hides itself in that case.
+  const [related, setRelated] = useState<ApiSimilarPage[]>([])
+
+  useEffect(() => {
+    let alive = true
+    setRelated([])
+    api
+      .pageSimilar(pageId, { n: 5, minScore: 0.35 })
+      .then((items) => {
+        if (alive) setRelated(items)
+      })
+      .catch(() => {
+        /* semantics may not be enabled; ignore */
+      })
+    return () => {
+      alive = false
+    }
+  }, [api, pageId])
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -239,6 +265,82 @@ export function NodeInspector({ api, pageId, onClose, onChange, availableTags = 
           </div>
 
           <Stats detail={detail} />
+
+          {related.length > 0 && (
+            <section>
+              <SectionLabel>Related (semantic)</SectionLabel>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 6 }}>
+                {related.map((r) => (
+                  <button
+                    key={r.page_id}
+                    onClick={() => api.openVisit(r.canonical_url).catch(console.error)}
+                    title={`${r.canonical_url}\nscore ${r.score.toFixed(2)}`}
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'stretch',
+                      gap: 2,
+                      padding: '5px 8px',
+                      background: 'var(--cool-surface, #141422)',
+                      border: '1px solid var(--cool-border, #20203a)',
+                      borderRadius: 5,
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                    }}
+                    onMouseEnter={(e) => {
+                      e.currentTarget.style.borderColor = '#5dd5c8'
+                    }}
+                    onMouseLeave={(e) => {
+                      e.currentTarget.style.borderColor = 'var(--cool-border, #20203a)'
+                    }}
+                  >
+                    <div
+                      style={{
+                        fontSize: 11.5,
+                        color: '#d8d8e6',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {r.title || r.canonical_url}
+                    </div>
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        fontSize: 10,
+                        color: '#7a7a99',
+                      }}
+                    >
+                      <span
+                        style={{
+                          display: 'inline-block',
+                          width: 40,
+                          height: 4,
+                          background: 'var(--cool-bg, #0d0d14)',
+                          borderRadius: 2,
+                          overflow: 'hidden',
+                          flexShrink: 0,
+                        }}
+                      >
+                        <span
+                          style={{
+                            display: 'block',
+                            height: '100%',
+                            width: `${Math.round(r.score * 100)}%`,
+                            background: '#5dd5c8',
+                          }}
+                        />
+                      </span>
+                      <span>{r.domain}</span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
 
           <section>
             <SectionLabel>Tags</SectionLabel>

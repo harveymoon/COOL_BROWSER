@@ -40,6 +40,42 @@ const SETTINGS: ReadonlyArray<SettingSpec> = [
   // when the kv row is empty; we leave default '' here so the shell's
   // bootstrap is authoritative for the platform-specific path.
   { key: 'userscripts_dir', default: '' },
+  // Default download destination — when set together with
+  // downloads_skip_dialog=1, the shell auto-saves to this folder and
+  // suppresses the OS save-as prompt. Empty = always show the prompt.
+  { key: 'downloads_dir', default: '' },
+  { key: 'downloads_skip_dialog', default: '0' },
+  // JSON-encoded array of toolbar layout entries; empty = use default
+  // order built into the chrome. The chrome decides which item ids are
+  // valid — agents can't reorder beyond known buttons because the
+  // renderer just ignores unknown ids.
+  { key: 'toolbar_layout', default: '' },
+  // Comma-separated extension IDs in their desired toolbar order. Any
+  // installed extension not in the list is appended at the end. Empty =
+  // use the order electron-chrome-extensions returns.
+  { key: 'extensions_order', default: '' },
+  // Single-instance views: when '1', opening a URL whose domain
+  // already has an active visit focuses the existing one instead of
+  // spawning a second copy. Sites listed in single_instance_exempt
+  // (comma-separated hostnames) are exempt — multiple instances are
+  // allowed for them.
+  { key: 'single_instance_views', default: '1' },
+  { key: 'single_instance_exempt', default: '' },
+  // Built-in ad blocker. EasyList+EasyPrivacy via
+  // @ghostery/adblocker-electron. Default ON. allowlist is a
+  // comma-separated host list of sites where blocking is suppressed.
+  { key: 'ad_block_enabled', default: '1' },
+  { key: 'ad_block_allowlist', default: '' },
+  // Cookie banner killer — uses the "I don't care about cookies" +
+  // EasyList Cookie filter lists in addition to the ads/tracking
+  // engine. Default ON; flipping this rebuilds the engine.
+  { key: 'cookie_banner_killer', default: '1' },
+  // Lifetime counters maintained by the shell. Read-only-ish — agents
+  // CAN reset them by writing 0 here.
+  { key: 'ad_block_total', default: '0' },
+  // First time the user enabled ad block (epoch ms). Used to show
+  // "blocked N items since <date>" in the stats panel.
+  { key: 'ad_block_since', default: '0' },
 ]
 
 const SETTING_BY_KEY = new Map(SETTINGS.map((s) => [s.key, s]))

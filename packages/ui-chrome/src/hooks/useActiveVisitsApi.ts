@@ -20,14 +20,22 @@ export interface ActiveVisit {
  */
 export function useActiveVisitsApi() {
   const [visits, setVisits] = useState<ActiveVisit[]>([])
+  // Visit id of the currently-selected tab in the chrome window. The
+  // popover pins this row to the top of the Active list and highlights
+  // it as "you are here".
+  const [currentVisitId, setCurrentVisitId] = useState<string | null>(null)
 
   const refresh = useCallback(async () => {
     if (!config.apiBase) return
     try {
       const r = await apiFetch('/visits/active')
       if (!r.ok) throw new Error(String(r.status))
-      const data = (await r.json()) as { visits: ActiveVisit[] }
+      const data = (await r.json()) as {
+        visits: ActiveVisit[]
+        currentVisitId?: string | null
+      }
       setVisits(data.visits)
+      setCurrentVisitId(data.currentVisitId ?? null)
     } catch (err) {
       console.warn('[useActiveVisitsApi] load failed', err)
     }
@@ -94,5 +102,5 @@ export function useActiveVisitsApi() {
     }
   }, [])
 
-  return { visits, focus, close, refresh }
+  return { visits, currentVisitId, focus, close, refresh }
 }

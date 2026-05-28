@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import type { ApiClient, ApiExclusion, ApiExtension, ApiSettings, ApiStatus } from '../api/useApi'
 import { UserscriptsSection } from './UserscriptsSection'
+import { SemanticsSection } from './SemanticsSection'
+import { DownloadsSection } from './DownloadsSection'
+import { ToolbarSection } from './ToolbarSection'
+import { SingleInstanceSection } from './SingleInstanceSection'
+import { AdBlockSection } from './AdBlockSection'
 import { THEME_PRESETS, findActivePreset } from './themes'
 
 interface Props {
@@ -9,8 +14,13 @@ interface Props {
 
 type TabId =
   | 'appearance'
+  | 'toolbar'
   | 'extensions'
   | 'userscripts'
+  | 'semantics'
+  | 'downloads'
+  | 'single-instance'
+  | 'ad-block'
   | 'exclusions'
   | 'database'
   | 'api'
@@ -33,8 +43,13 @@ export function SettingsView({ api }: Props) {
       const t = new URLSearchParams(location.search).get('tab')
       if (
         t === 'appearance' ||
+        t === 'toolbar' ||
         t === 'extensions' ||
         t === 'userscripts' ||
+        t === 'semantics' ||
+        t === 'downloads' ||
+        t === 'single-instance' ||
+        t === 'ad-block' ||
         t === 'exclusions' ||
         t === 'database' ||
         t === 'api' ||
@@ -193,8 +208,13 @@ export function SettingsView({ api }: Props) {
 
   const tabs: ReadonlyArray<{ id: TabId; label: string; count?: number }> = [
     { id: 'appearance', label: 'Appearance' },
+    { id: 'toolbar', label: 'Toolbar' },
     { id: 'extensions', label: 'Extensions', count: extensions.length },
     { id: 'userscripts', label: 'Userscripts' },
+    { id: 'semantics', label: 'Semantics' },
+    { id: 'downloads', label: 'Downloads' },
+    { id: 'single-instance', label: 'Single-instance' },
+    { id: 'ad-block', label: 'Ad block' },
     { id: 'exclusions', label: 'Exclusions', count: exclusions.length },
     { id: 'database', label: 'Database' },
     { id: 'api', label: 'Local API' },
@@ -589,6 +609,36 @@ export function SettingsView({ api }: Props) {
           {activeTab === 'userscripts' && (
             <Section title="Userscripts">
               <UserscriptsSection api={api} />
+            </Section>
+          )}
+
+          {activeTab === 'semantics' && (
+            <Section title="Semantics">
+              <SemanticsSection api={api} />
+            </Section>
+          )}
+
+          {activeTab === 'downloads' && (
+            <Section title="Downloads">
+              <DownloadsSection api={api} />
+            </Section>
+          )}
+
+          {activeTab === 'toolbar' && (
+            <Section title="Toolbar">
+              <ToolbarSection api={api} />
+            </Section>
+          )}
+
+          {activeTab === 'single-instance' && (
+            <Section title="Single-instance views">
+              <SingleInstanceSection api={api} />
+            </Section>
+          )}
+
+          {activeTab === 'ad-block' && (
+            <Section title="Ad block">
+              <AdBlockSection api={api} />
             </Section>
           )}
 

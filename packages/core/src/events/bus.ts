@@ -78,6 +78,22 @@ export interface UserscriptUpdated {
   ids: ReadonlyArray<string>
 }
 
+export interface PageIndexed {
+  type: 'page.indexed'
+  pageId: string
+  at: number
+}
+
+export interface SemanticsStatusEvent {
+  type: 'semantics.status'
+  enabled: boolean
+  modelReady: boolean
+  indexed: number
+  total: number
+  queueDepth: number
+  at: number
+}
+
 export type CoolEvent =
   | VisitOpened
   | VisitClosed
@@ -89,6 +105,8 @@ export type CoolEvent =
   | PageUpdated
   | SettingsUpdated
   | UserscriptUpdated
+  | PageIndexed
+  | SemanticsStatusEvent
 
 export class EventBus {
   private emitter = new EventEmitter()

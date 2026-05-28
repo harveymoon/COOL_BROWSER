@@ -46,7 +46,8 @@ export async function registerVisitRoutes(
     const rows = ctx.db
       .prepare(`${VISIT_SELECT} AND v.closed_at IS NULL AND v.is_queued = 0 ORDER BY v.opened_at`)
       .all() as VisitRow[]
-    return { visits: rows }
+    const currentVisitId = ctx.controller.getCurrentVisitId?.() ?? null
+    return { visits: rows, currentVisitId }
   })
 
   fastify.get('/visits/queued', async () => {

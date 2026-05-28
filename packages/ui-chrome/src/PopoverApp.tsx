@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { tokens } from './styles/tokens'
 import { useAccent } from './hooks/useAccent'
 import { useActiveVisitsApi, type ActiveVisit } from './hooks/useActiveVisitsApi'
@@ -23,9 +23,21 @@ declare global {
  */
 export function PopoverApp() {
   useAccent()
-  const { visits, focus, close } = useActiveVisitsApi()
+  const { visits, currentVisitId, focus, close } = useActiveVisitsApi()
   const { queued, promote, dequeue } = useQueuedVisits()
   const [queuedPulse, setQueuedPulse] = useState(false)
+
+  // Pin the currently-selected active visit to the top of the list and
+  // tag it so the row can render with a "you are here" treatment.
+  const sortedVisits = useMemo(() => {
+    if (!currentVisitId) return visits
+    const idx = visits.findIndex((v) => v.id === currentVisitId)
+    if (idx <= 0) return visits
+    const next = visits.slice()
+    const [pinned] = next.splice(idx, 1)
+    next.unshift(pinned)
+    return next
+  }, [visits, currentVisitId])
 
   const closeWindow = useCallback(() => {
     window.coolBubblePopover?.close()
@@ -138,13 +150,14 @@ export function PopoverApp() {
               </button>
             }
           />
-          {visits.length === 0 ? (
+          {sortedVisits.length === 0 ? (
             <EmptyHint text="No active visits — open a link to start." />
           ) : (
-            visits.map((v) => (
+            sortedVisits.map((v) => (
               <ActiveRow
                 key={v.id}
                 visit={v}
+                isCurrent={v.id === currentVisitId}
                 onSelect={() => onSelectActive(v.id)}
                 onClose={() => onCloseActive(v.id)}
               />
@@ -235,10 +248,12 @@ function EmptyHint({ text }: { text: string }) {
 
 function ActiveRow({
   visit,
+  isCurrent,
   onSelect,
   onClose,
 }: {
   visit: ActiveVisit
+  isCurrent: boolean
   onSelect: () => void
   onClose: () => void
 }) {
@@ -248,15 +263,16 @@ function ActiveRow({
       onClick={onSelect}
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
-      title={visit.canonical_url}
+      title={visit.canonical_url + (isCurrent ? ' · you are here' : '')}
       style={{
         display: 'flex',
         alignItems: 'center',
         gap: 8,
-        padding: '6px 10px',
-        background: hover ? tokens.hover : 'transparent',
+        padding: '6px 10px 6px 8px',
+        background: isCurrent ? tokens.active : hover ? tokens.hover : 'transparent',
         cursor: 'pointer',
         position: 'relative',
+        borderLeft: isCurrent ? `3px solid ${tokens.accent}` : '3px solid transparent',
       }}
     >
       <span
@@ -275,7 +291,8 @@ function ActiveRow({
         <div
           style={{
             fontSize: 11.5,
-            color: tokens.text,
+            color: isCurrent ? '#fff' : tokens.text,
+            fontWeight: isCurrent ? 600 : 400,
             overflow: 'hidden',
             textOverflow: 'ellipsis',
             whiteSpace: 'nowrap',

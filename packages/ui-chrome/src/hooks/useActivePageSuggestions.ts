@@ -11,6 +11,7 @@ interface ActiveVisit {
 
 interface PageDetail {
   id: string
+  title: string | null
   scraped_text: string | null
   tags: Array<{ name: string }>
 }
@@ -26,13 +27,16 @@ interface PageDetail {
 export function useActivePageSuggestions(activeUrl: string | undefined): {
   pageId: string | null
   suggestions: Suggestion[]
+  currentTags: string[]
   dismissed: boolean
   dismiss: () => void
   addOne: (word: string) => Promise<void>
+  removeOne: (word: string) => Promise<void>
   refresh: () => Promise<void>
 } {
   const [pageId, setPageId] = useState<string | null>(null)
   const [suggestions, setSuggestions] = useState<Suggestion[]>([])
+  const [currentTags, setCurrentTags] = useState<string[]>([])
   const [dismissedUrls, setDismissedUrls] = useState<Set<string>>(new Set())
 
   const inflightUrlRef = useRef<string | null>(null)
@@ -54,16 +58,21 @@ export function useActivePageSuggestions(activeUrl: string | undefined): {
       const pr = await apiFetch(`/pages/${match.page_id}`)
       const detail = (await pr.json()) as PageDetail
       const existing = new Set(detail.tags.map((t) => t.name.toLowerCase()))
-      const next = suggestTags(detail.scraped_text, existing, { limit: 6 })
+      const next = suggestTags(detail.scraped_text, existing, {
+        limit: 6,
+        title: detail.title,
+      })
       if (inflightUrlRef.current === url) {
         setPageId(match.page_id)
         setSuggestions(next)
+        setCurrentTags(detail.tags.map((t) => t.name))
       }
     } catch (err) {
       console.warn('[useActivePageSuggestions]', err)
       if (inflightUrlRef.current === url) {
         setPageId(null)
         setSuggestions([])
+        setCurrentTags([])
       }
     }
   }, [])
@@ -72,10 +81,12 @@ export function useActivePageSuggestions(activeUrl: string | undefined): {
     if (!config.apiBase || !activeUrl) {
       setPageId(null)
       setSuggestions([])
+      setCurrentTags([])
       return
     }
     setSuggestions([])
     setPageId(null)
+    setCurrentTags([])
     const timer = setTimeout(() => {
       compute(activeUrl).catch(console.warn)
     }, DWELL_BEFORE_SUGGEST_MS)
@@ -101,10 +112,28 @@ export function useActivePageSuggestions(activeUrl: string | undefined): {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ add: [word] }),
         })
-        // Optimistically remove from suggestions.
+        // Optimistically: drop from suggestions + add to current.
         setSuggestions((prev) => prev.filter((s) => s.word !== word))
+        setCurrentTags((prev) => (prev.includes(word) ? prev : [...prev, word]))
       } catch (err) {
         console.warn('[useActivePageSuggestions] add tag failed', err)
+      }
+    },
+    [pageId],
+  )
+
+  const removeOne = useCallback(
+    async (word: string) => {
+      if (!pageId) return
+      try {
+        await apiFetch(`/pages/${pageId}/tags`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ remove: [word] }),
+        })
+        setCurrentTags((prev) => prev.filter((t) => t !== word))
+      } catch (err) {
+        console.warn('[useActivePageSuggestions] remove tag failed', err)
       }
     },
     [pageId],
@@ -114,5 +143,5 @@ export function useActivePageSuggestions(activeUrl: string | undefined): {
     if (activeUrl) await compute(activeUrl)
   }, [activeUrl, compute])
 
-  return { pageId, suggestions, dismissed, dismiss, addOne, refresh }
+  return { pageId, suggestions, currentTags, dismissed, dismiss, addOne, removeOne, refresh }
 }

@@ -16,16 +16,21 @@
         justify-content: center;
         user-select: none;
       }
-      p {
+      #phrase {
         font-size: 13px;
         letter-spacing: 0.4em;
         text-transform: lowercase;
         margin: 0;
         opacity: 0.7;
+        transition: opacity 700ms ease;
+      }
+      #phrase.fading {
+        opacity: 0;
       }
     </style>
   </head>
   <body>
-    <p>stay cool</p>
+    <p id="phrase">stay cool</p>
+    <script src="new-tab.js"></script>
   </body>
 </html>

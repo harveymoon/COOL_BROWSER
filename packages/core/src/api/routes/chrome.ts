@@ -72,4 +72,20 @@ export async function registerChromeRoutes(
   fastify.get('/debug/views', async () => {
     return ctx.controller.getDebugSnapshot()
   })
+
+  // Ad blocker live stats for the Settings panel. The persistent
+  // lifetime counter is also in kv (`ad_block_total`) but this route
+  // adds in-memory session counts + top blocked tracker domains
+  // since the last app launch.
+  fastify.get('/adblock/stats', async () => {
+    return (
+      ctx.controller.getAdBlockStats?.() ?? {
+        enabled: false,
+        lifetimeBlocked: 0,
+        sessionBlocked: 0,
+        since: 0,
+        topDomains: [],
+      }
+    )
+  })
 }

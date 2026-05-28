@@ -26,6 +26,15 @@ const DOMAIN_CLUSTER_STRENGTH = 0.04
 const TAG_CLUSTER_STRENGTH = 0.018
 
 /**
+ * Topic pull ceiling. Slider 0..1 maps linearly to 0..MAX. Set well
+ * above DOMAIN_CLUSTER_STRENGTH so when the user cranks topicStrength
+ * to 1, topic clearly dominates domain (instead of barely matching it
+ * like the v1 cap did). For composable "view topics only" cases the
+ * user pairs topicStrength=1 with domainStrength=0.
+ */
+const TOPIC_CLUSTER_STRENGTH_MAX = 0.15
+
+/**
  * Fixed wheel radius for domain centroids. Constant (not scaled by current
  * domain count) so a domain's distance from origin is deterministic across
  * sessions — same domain always lands in the same spatial slot, even if
@@ -36,11 +45,21 @@ const DOMAIN_RADIUS = 220
 /** Tag wheel orbits outside the domain wheel. */
 const TAG_RADIUS = 360
 
+/** Topic wheel sits between domain and tag, far enough out that tight
+ * cluster pulls don't fight domain placement at low pull-strength. */
+const TOPIC_RADIUS = 300
+
 interface SimNode extends SimulationNodeDatum {
   id: string
   size: number
   domain?: string
   primaryTag?: string
+  topicId?: string
+  /** When non-null and the sim is in list-mode, this is the target Y
+   * coordinate the node should drift toward. X targets 0. Computed
+   * by GraphView when listMode flips on (favorites first, then the
+   * rest in render-order). */
+  listY?: number | null
 }
 interface SimLink extends SimulationLinkDatum<SimNode> {
   source: string | SimNode
@@ -76,6 +95,19 @@ export interface PhysicsSim {
   unlockSelected(id: string): void
   /** Stop the simulation entirely. */
   stop(): void
+  /** Switch between bunch (or constellation) layout and the list-mode
+   * column layout. When `on=true`, nodes feel a strong pull toward
+   * (0, listY) so the cluster smoothly reflows into a vertical
+   * column; favorites-first ordering is GraphView's responsibility. */
+  setListMode(on: boolean): void
+  /** Scale link spring strength at runtime. 0 disables link springs
+   * entirely so nodes float free; 1 restores normal. Bumps alpha so
+   * the layout re-equilibrates after the change. */
+  setLinkStrength(multiplier: number): void
+  /** Update any combination of layout-axis strengths (0..1) live so
+   * the graph reorganizes immediately when the user drags Clusters
+   * panel sliders. Omitted axes are left unchanged. */
+  setStrengths(s: { domain?: number; tag?: number; topic?: number }): void
 }
 
 /**
@@ -86,6 +118,7 @@ export interface PhysicsSim {
  */
 const domainCentroids = new Map<string, { x: number; y: number }>()
 const tagCentroids = new Map<string, { x: number; y: number }>()
+const topicCentroids = new Map<string, { x: number; y: number }>()
 
 function hashStr(s: string): number {
   let h = 5381
@@ -93,7 +126,7 @@ function hashStr(s: string): number {
   return h
 }
 
-function getDomainCentroid(domain: string): { x: number; y: number } {
+export function getDomainCentroid(domain: string): { x: number; y: number } {
   const cached = domainCentroids.get(domain)
   if (cached) return cached
   const angle = ((hashStr(domain) % 10000) / 10000) * Math.PI * 2
@@ -102,12 +135,25 @@ function getDomainCentroid(domain: string): { x: number; y: number } {
   return pos
 }
 
-function getTagCentroid(tag: string): { x: number; y: number } {
+export function getTagCentroid(tag: string): { x: number; y: number } {
   const cached = tagCentroids.get(tag)
   if (cached) return cached
   const angle = ((hashStr('tag:' + tag) % 10000) / 10000) * Math.PI * 2
   const pos = { x: Math.cos(angle) * TAG_RADIUS, y: Math.sin(angle) * TAG_RADIUS }
   tagCentroids.set(tag, pos)
+  return pos
+}
+
+export function getTopicCentroid(topicId: string, radius: number): { x: number; y: number } {
+  // Use a radius-keyed cache so the topic-lens (which uses a bigger
+  // radius for clearer separation) doesn't fight the constellation
+  // cache from soft-pull mode.
+  const cacheKey = `${radius}:${topicId}`
+  const cached = topicCentroids.get(cacheKey)
+  if (cached) return cached
+  const angle = ((hashStr('topic:' + topicId) % 10000) / 10000) * Math.PI * 2
+  const pos = { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius }
+  topicCentroids.set(cacheKey, pos)
   return pos
 }
 
@@ -126,6 +172,16 @@ export function createPhysicsSim(
   options: {
     onTick: () => void
     bunchCenter?: boolean // pull toward origin (for bunch / live mode)
+    /** Per-axis layout influence, each 0..1. Maps linearly to that
+     * axis's MAX strength constant. Composable: user can blend any
+     * combination, or zero one out entirely. */
+    domainStrength?: number
+    tagStrength?: number
+    topicStrength?: number
+    /** Multiplier on link spring strength. 1 = normal (default). 0
+     * disables link springs so nodes only feel centroid pulls +
+     * collide, which lets semantic clusters separate cleanly. */
+    linkStrengthMultiplier?: number
   },
 ): PhysicsSim {
   const nodeById = new Map<string, SimNode>()
@@ -152,6 +208,8 @@ export function createPhysicsSim(
       let node = nodeById.get(id)
       const domain = typeof attrs.domain === 'string' ? attrs.domain : undefined
       const primaryTag = typeof attrs.primaryTag === 'string' ? attrs.primaryTag : undefined
+      const topicId = typeof attrs.topicId === 'string' ? attrs.topicId : undefined
+      const listY = typeof attrs.listY === 'number' ? attrs.listY : null
       if (!node) {
         node = {
           id,
@@ -160,15 +218,19 @@ export function createPhysicsSim(
           size: typeof attrs.size === 'number' ? attrs.size : 6,
           domain,
           primaryTag,
+          topicId,
+          listY,
         }
         nodeById.set(id, node)
       } else {
-        // Size, domain, and primaryTag can change as visits update. Keep the
-        // SimNode identity (so velocity / pin state survive) but refresh the
-        // mutable fields that forces read.
+        // Size, domain, primaryTag, topicId, listY can change between
+        // syncs. Keep the SimNode identity (so velocity / pin state
+        // survive) but refresh the mutable fields that forces read.
         node.size = typeof attrs.size === 'number' ? attrs.size : node.size
         node.domain = domain
         node.primaryTag = primaryTag
+        node.topicId = topicId
+        node.listY = listY
       }
       nodes.push(node)
     })
@@ -215,13 +277,14 @@ export function createPhysicsSim(
 
   function ensureSim(): Simulation<SimNode, SimLink> {
     if (sim) return sim
+    const linkMult = Math.max(0, options.linkStrengthMultiplier ?? 1)
     sim = forceSimulation<SimNode>([])
       .force(
         'link',
         forceLink<SimNode, SimLink>([])
           .id((n) => n.id)
           .distance((l) => l.distance)
-          .strength((l) => l.strength),
+          .strength((l) => l.strength * linkMult),
       )
       // Bunch mode wants a TIGHT center cluster (URL-bar search overlay,
       // Live lens). Weaker repulsion + tighter collide so center gravity
@@ -263,34 +326,63 @@ export function createPhysicsSim(
         .force('bunchY', forceY<SimNode>(0).strength(0.18))
         .alphaTarget(0.03)
     } else {
-      // Constellation: domain centroid wheel + secondary tag pull.
+      // Constellation: composable centroid wheels. Each axis's strength
+      // is independent — sliders zero-able. Topic radius widens
+      // automatically when its strength grows so dense topic clusters
+      // separate cleanly without crowding the domain ring.
+      const domainPull = clamp01(options.domainStrength ?? 1)
+      const tagPull = clamp01(options.tagStrength ?? 1)
+      const topicPull = clamp01(options.topicStrength ?? 0)
+      const domainEff = DOMAIN_CLUSTER_STRENGTH * domainPull
+      const tagEff = TAG_CLUSTER_STRENGTH * tagPull
+      const topicEff = TOPIC_CLUSTER_STRENGTH_MAX * topicPull
+      // Expand topic radius the more topic dominates the layout. At
+      // topicPull=0 use the baseline; at 1 expand to ~420 so the
+      // separate clusters spread across the canvas.
+      const topicRadius = TOPIC_RADIUS + (420 - TOPIC_RADIUS) * topicPull
       sim
         .force(
           'domainX',
           forceX<SimNode>((n) => (n.domain ? getDomainCentroid(n.domain).x : 0)).strength(
-            DOMAIN_CLUSTER_STRENGTH,
+            domainEff,
           ),
         )
         .force(
           'domainY',
           forceY<SimNode>((n) => (n.domain ? getDomainCentroid(n.domain).y : 0)).strength(
-            DOMAIN_CLUSTER_STRENGTH,
+            domainEff,
           ),
         )
         .force(
           'tagX',
           forceX<SimNode>((n) => (n.primaryTag ? getTagCentroid(n.primaryTag).x : 0)).strength(
-            (n) => (n.primaryTag ? TAG_CLUSTER_STRENGTH : 0),
+            (n) => (n.primaryTag ? tagEff : 0),
           ),
         )
         .force(
           'tagY',
           forceY<SimNode>((n) => (n.primaryTag ? getTagCentroid(n.primaryTag).y : 0)).strength(
-            (n) => (n.primaryTag ? TAG_CLUSTER_STRENGTH : 0),
+            (n) => (n.primaryTag ? tagEff : 0),
           ),
+        )
+        .force(
+          'topicX',
+          forceX<SimNode>((n) =>
+            n.topicId ? getTopicCentroid(n.topicId, topicRadius).x : 0,
+          ).strength((n) => (n.topicId ? topicEff : 0)),
+        )
+        .force(
+          'topicY',
+          forceY<SimNode>((n) =>
+            n.topicId ? getTopicCentroid(n.topicId, topicRadius).y : 0,
+          ).strength((n) => (n.topicId ? topicEff : 0)),
         )
     }
     return sim
+  }
+
+  function clamp01(n: number): number {
+    return Math.max(0, Math.min(1, n))
   }
 
   function sync({ structural }: { structural: boolean }): void {
@@ -353,5 +445,158 @@ export function createPhysicsSim(
     sim = null
   }
 
-  return { sync, pin, unpin, lockSelected, unlockSelected, stop }
+  function setListMode(on: boolean): void {
+    if (!sim) ensureSim()
+    if (!sim) return
+    if (on) {
+      // Swap bunch-toward-center for column-toward-(0,listY). High
+      // strength so the column forms decisively over ~2s of ticks.
+      // We DON'T touch links / collide / charge — collide keeps
+      // overlap clean inside the column; link springs still act
+      // (mostly cosmetic since edges are dropped in bunch).
+      sim
+        .force('bunchX', forceX<SimNode>(0).strength(0.9))
+        .force('bunchY', forceY<SimNode>((n) => n.listY ?? 0).strength(0.9))
+        .alpha(0.7)
+        .alphaTarget(0.05)
+        .restart()
+    } else {
+      // Restore bunch-center forces if we're a bunch-mode sim.
+      if (options.bunchCenter) {
+        sim
+          .force('bunchX', forceX<SimNode>(0).strength(0.18))
+          .force('bunchY', forceY<SimNode>(0).strength(0.18))
+          .alpha(0.5)
+          .alphaTarget(0.03)
+          .restart()
+      } else {
+        // Constellation sims don't have bunch forces — remove the
+        // overrides cleanly.
+        sim.force('bunchX', null).force('bunchY', null).alpha(0.4).alphaTarget(0).restart()
+      }
+    }
+  }
+
+  function setLinkStrength(multiplier: number): void {
+    if (!sim) ensureSim()
+    if (!sim) return
+    const m = Math.max(0, multiplier)
+    const linkForce = sim.force('link') as ReturnType<typeof forceLink<SimNode, SimLink>>
+    linkForce.strength((l) => l.strength * m)
+    sim.alpha(0.5).restart()
+  }
+
+  // Track current strengths so partial updates via setStrengths can
+  // preserve unchanged axes. Initialized from options.
+  let curDomain = Math.max(0, Math.min(1, options.domainStrength ?? 1))
+  let curTag = Math.max(0, Math.min(1, options.tagStrength ?? 1))
+  let curTopic = Math.max(0, Math.min(1, options.topicStrength ?? 0))
+
+  function setStrengths(s: { domain?: number; tag?: number; topic?: number }): void {
+    if (!sim) ensureSim()
+    if (!sim) return
+    if (typeof s.domain === 'number') curDomain = Math.max(0, Math.min(1, s.domain))
+    if (typeof s.tag === 'number') curTag = Math.max(0, Math.min(1, s.tag))
+    if (typeof s.topic === 'number') curTopic = Math.max(0, Math.min(1, s.topic))
+    const domainEff = DOMAIN_CLUSTER_STRENGTH * curDomain
+    const tagEff = TAG_CLUSTER_STRENGTH * curTag
+    const topicEff = TOPIC_CLUSTER_STRENGTH_MAX * curTopic
+    const topicRadius = TOPIC_RADIUS + (420 - TOPIC_RADIUS) * curTopic
+    sim
+      .force(
+        'domainX',
+        forceX<SimNode>((n) => (n.domain ? getDomainCentroid(n.domain).x : 0)).strength(domainEff),
+      )
+      .force(
+        'domainY',
+        forceY<SimNode>((n) => (n.domain ? getDomainCentroid(n.domain).y : 0)).strength(domainEff),
+      )
+      .force(
+        'tagX',
+        forceX<SimNode>((n) => (n.primaryTag ? getTagCentroid(n.primaryTag).x : 0)).strength((n) =>
+          n.primaryTag ? tagEff : 0,
+        ),
+      )
+      .force(
+        'tagY',
+        forceY<SimNode>((n) => (n.primaryTag ? getTagCentroid(n.primaryTag).y : 0)).strength((n) =>
+          n.primaryTag ? tagEff : 0,
+        ),
+      )
+      .force(
+        'topicX',
+        forceX<SimNode>((n) =>
+          n.topicId ? getTopicCentroid(n.topicId, topicRadius).x : 0,
+        ).strength((n) => (n.topicId ? topicEff : 0)),
+      )
+      .force(
+        'topicY',
+        forceY<SimNode>((n) =>
+          n.topicId ? getTopicCentroid(n.topicId, topicRadius).y : 0,
+        ).strength((n) => (n.topicId ? topicEff : 0)),
+      )
+    sim.alpha(0.4).restart()
+  }
+
+  return {
+    sync,
+    pin,
+    unpin,
+    lockSelected,
+    unlockSelected,
+    stop,
+    setListMode,
+    setLinkStrength,
+    setStrengths,
+  }
+}
+
+/**
+ * For each visible node, decide which centroid is producing the
+ * largest force magnitude under the current strength weights. The
+ * heatmap painter and the color-by=source mapping both use this.
+ *
+ * Returns null when the node has no membership in any of the three
+ * axes (no domain, no tag, no topic) OR when all axis strengths are 0.
+ */
+export function dominantSource(
+  node: { x: number; y: number; domain?: string; primaryTag?: string; topicId?: string },
+  strengths: { domain: number; tag: number; topic: number },
+  topicRadius = TOPIC_RADIUS,
+): 'domain' | 'tag' | 'topic' | null {
+  // Force magnitude this tick ≈ strength × distance to target. Pick
+  // whichever produces the largest signed force on this node.
+  let best: 'domain' | 'tag' | 'topic' | null = null
+  let bestMag = 0
+  if (node.domain && strengths.domain > 0) {
+    const c = getDomainCentroid(node.domain)
+    const dx = c.x - node.x
+    const dy = c.y - node.y
+    const mag = strengths.domain * Math.sqrt(dx * dx + dy * dy)
+    if (mag > bestMag) {
+      bestMag = mag
+      best = 'domain'
+    }
+  }
+  if (node.primaryTag && strengths.tag > 0) {
+    const c = getTagCentroid(node.primaryTag)
+    const dx = c.x - node.x
+    const dy = c.y - node.y
+    const mag = strengths.tag * Math.sqrt(dx * dx + dy * dy)
+    if (mag > bestMag) {
+      bestMag = mag
+      best = 'tag'
+    }
+  }
+  if (node.topicId && strengths.topic > 0) {
+    const c = getTopicCentroid(node.topicId, topicRadius)
+    const dx = c.x - node.x
+    const dy = c.y - node.y
+    const mag = strengths.topic * Math.sqrt(dx * dx + dy * dy)
+    if (mag > bestMag) {
+      bestMag = mag
+      best = 'topic'
+    }
+  }
+  return best
 }

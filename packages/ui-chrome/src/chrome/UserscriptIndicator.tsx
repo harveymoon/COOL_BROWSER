@@ -14,6 +14,11 @@ interface Props {
   url: string | undefined
   /** Open the Settings panel routed to the Userscripts tab. */
   onOpenUserscripts: () => void
+  /** Controlled — App owns this so it can include the popover's height
+   * in the page-view top-inset (otherwise the dropdown is occluded by
+   * the page's WebContentsView). */
+  open: boolean
+  onOpenChange: (next: boolean) => void
 }
 
 /**
@@ -24,9 +29,11 @@ interface Props {
  * Polls /userscripts/matches on every URL change (and once every 8s as a
  * cheap heartbeat for in-place navigations the chrome.tabs API misses).
  */
-export function UserscriptIndicator({ url, onOpenUserscripts }: Props) {
+export function UserscriptIndicator({ url, onOpenUserscripts, open, onOpenChange }: Props) {
   const [matches, setMatches] = useState<Match[]>([])
-  const [popoverOpen, setPopoverOpen] = useState(false)
+  const popoverOpen = open
+  const setPopoverOpen = (next: boolean | ((prev: boolean) => boolean)) =>
+    onOpenChange(typeof next === 'function' ? next(open) : next)
   const popoverRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {

@@ -1,5 +1,7 @@
 // Constellation is THE persistent layout — draggable, saved positions.
 // Other lenses are ephemeral views derived from the same nodes.
+// (Topic lens was folded into the composable Clusters panel; the
+// "View topics only" preset there replicates it.)
 export type Lens = 'constellation' | 'session-path' | 'tag' | 'live'
 
 export interface LensSpec {

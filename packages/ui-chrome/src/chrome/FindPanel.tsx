@@ -40,11 +40,21 @@ export function FindPanel({ onClose }: Props) {
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const inputRef = useRef<HTMLInputElement | null>(null)
 
-  // Reserve horizontal space + focus the search input on mount.
+  // Reserve horizontal space + focus the search input on mount. The
+  // main process calls win.webContents.focus() when sending the toggle
+  // IPC so the chrome host has keyboard focus by the time we try to
+  // grab the input — but we still schedule on rAF + select() so the
+  // call lands after React paint and any prior selection is cleared.
   useEffect(() => {
     window.coolFind?.setPanelWidth(PANEL_WIDTH)
-    inputRef.current?.focus()
+    const raf = requestAnimationFrame(() => {
+      const el = inputRef.current
+      if (!el) return
+      el.focus()
+      el.select()
+    })
     return () => {
+      cancelAnimationFrame(raf)
       window.coolFind?.setPanelWidth(0)
       window.coolFind?.clear()
     }

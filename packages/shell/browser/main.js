@@ -4,6 +4,7 @@ const {
   app,
   session,
   BrowserWindow,
+  Menu,
   MenuItem,
   dialog,
   ipcMain,
@@ -34,6 +35,7 @@ const {
   startUserscriptWatcher,
   buildRunListForUrl,
   wrapForExecution,
+  SemanticIndexer,
 } = require('@cool/core')
 const { randomUUID } = require('node:crypto')
 
@@ -118,6 +120,376 @@ const getParentWindowOfTab = (tab) => {
       return BrowserWindow.getFocusedWindow()
     default:
       throw new Error(`Unable to find parent window of '${tab.getType()}'`)
+  }
+}
+
+// Session-only download tracker. Subscribes to the default session's
+// will-download event, keeps an in-memory map of active + recently
+// completed downloads, and pushes change notifications over IPC so the
+// chrome's DownloadsPanel can re-fetch. No DB; clears on app restart.
+/**
+ * Built-in EasyList+EasyPrivacy ad blocker wrapping
+ * @ghostery/adblocker-electron. Caches the parsed filter engine to
+ * disk so subsequent launches don't refetch ~10MB of lists. Supports
+ * a runtime allowlist (host substring match), maintains aggregate
+ * block counts in kv, and tracks top blocked tracker domains in
+ * memory for the Settings stats panel.
+ */
+/**
+ * Filter list URLs. The cookie banner ones are gated on the
+ * `cookie_banner_killer` setting; flipping it rebuilds the engine
+ * with a different set so the user gets exactly what they asked for.
+ */
+const ADBLOCK_LISTS_CORE = [
+  'https://easylist.to/easylist/easylist.txt',
+  'https://easylist.to/easylist/easyprivacy.txt',
+]
+const ADBLOCK_LISTS_COOKIES = [
+  'https://www.i-dont-care-about-cookies.eu/abp/',
+  'https://secure.fanboy.co.nz/fanboy-cookiemonster.txt',
+]
+
+class AdBlocker {
+  constructor({ db, cacheDir }) {
+    this.db = db
+    this.cacheDir = cacheDir
+    this.blocker = null
+    this.session = null
+    this.enabled = false
+    this.includeCookies = true
+    this.allowlist = new Set()
+    // In-memory counters; flushed to kv periodically.
+    this.sessionBlocked = 0
+    this.lifetimeBlocked = this._readKvInt('ad_block_total')
+    this.topDomains = new Map() // host → count
+    this._flushTimer = null
+  }
+
+  _readKvInt(key) {
+    try {
+      const row = this.db.prepare('SELECT value FROM kv WHERE key = ?').get('settings:' + key)
+      const n = row ? Number(row.value) : 0
+      return Number.isFinite(n) ? n : 0
+    } catch {
+      return 0
+    }
+  }
+
+  _writeKv(key, value) {
+    try {
+      this.db
+        .prepare(
+          `INSERT INTO kv (key, value) VALUES (?, ?)
+           ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+        )
+        .run('settings:' + key, String(value))
+    } catch (e) {
+      console.warn('[cool/adblock] kv write failed', e)
+    }
+  }
+
+  async ensureEngine(includeCookies) {
+    if (this.blocker && this.includeCookies === includeCookies) return this.blocker
+    // Dynamic require so a fresh launch doesn't pay the parse cost
+    // before we know the user has the blocker enabled.
+    const { ElectronBlocker } = require('@ghostery/adblocker-electron')
+    const lists = [...ADBLOCK_LISTS_CORE]
+    if (includeCookies) lists.push(...ADBLOCK_LISTS_COOKIES)
+    // Cache key differs per list set so toggling cookie killer
+    // doesn't serve a stale engine. Reusing the same on-disk file
+    // would re-load whatever was cached last regardless of config.
+    const cachePath = path.join(
+      this.cacheDir,
+      includeCookies ? 'adblock-engine-cookies.bin' : 'adblock-engine.bin',
+    )
+    console.log(
+      '[cool/adblock] loading engine (lists:',
+      lists.length,
+      includeCookies ? '+cookies' : '',
+      'cache:',
+      cachePath,
+      ')',
+    )
+    this.blocker = await ElectronBlocker.fromLists(
+      // Electron 37 ships node 20 → global fetch is available.
+      // The library accepts any fetch-compatible function.
+      (url, options) => fetch(url, options),
+      lists,
+      {},
+      {
+        path: cachePath,
+        read: async (p) => {
+          try {
+            return await fs.promises.readFile(p)
+          } catch {
+            return null
+          }
+        },
+        write: async (p, buf) => fs.promises.writeFile(p, buf),
+      },
+    )
+    this.includeCookies = includeCookies
+    // Wrap onBeforeRequest to count blocks + apply allowlist.
+    const baseBefore = this.blocker.onBeforeRequest.bind(this.blocker)
+    this.blocker.onBeforeRequest = (details, callback) => {
+      // Allowlist short-circuit: if any host substring is in allowlist,
+      // skip blocking entirely. We compare against both initiator and
+      // the destination so allowlisting youtube.com also frees its
+      // ad subdomains.
+      if (this.allowlist.size > 0 && this._isAllowlisted(details)) {
+        callback({})
+        return
+      }
+      baseBefore(details, (result) => {
+        if (result && (result.cancel || result.redirectURL)) {
+          this._recordBlock(details.url)
+        }
+        callback(result)
+      })
+    }
+    return this.blocker
+  }
+
+  _isAllowlisted(details) {
+    try {
+      const initiator = details.initiator || details.referrer || ''
+      const target = details.url || ''
+      const initHost = initiator ? new URL(initiator).hostname.toLowerCase() : ''
+      const targetHost = target ? new URL(target).hostname.toLowerCase() : ''
+      for (const host of this.allowlist) {
+        if (initHost.endsWith(host) || targetHost.endsWith(host)) return true
+      }
+    } catch {
+      /* malformed URL */
+    }
+    return false
+  }
+
+  _recordBlock(url) {
+    this.sessionBlocked++
+    this.lifetimeBlocked++
+    try {
+      const host = new URL(url).hostname.toLowerCase()
+      this.topDomains.set(host, (this.topDomains.get(host) ?? 0) + 1)
+    } catch {
+      /* ignore */
+    }
+    // Debounced kv flush so we don't write on every request.
+    if (!this._flushTimer) {
+      this._flushTimer = setTimeout(() => {
+        this._flushTimer = null
+        this._writeKv('ad_block_total', this.lifetimeBlocked)
+      }, 5000)
+    }
+  }
+
+  async enable(session, includeCookies) {
+    this.session = session
+    // Already enabled with the same config — no-op.
+    if (this.enabled && this.blocker && this.includeCookies === includeCookies) return
+    // Already enabled but the cookie toggle flipped — tear down before
+    // rebuilding so we don't end up with two webRequest hooks.
+    if (this.enabled && this.blocker && this.session) {
+      this.blocker.disableBlockingInSession(this.session)
+      this.enabled = false
+      this.blocker = null
+    }
+    await this.ensureEngine(includeCookies)
+    this.blocker.enableBlockingInSession(session)
+    this.enabled = true
+    if (this._readKvInt('ad_block_since') === 0) {
+      this._writeKv('ad_block_since', Date.now())
+    }
+    console.log('[cool/adblock] enabled')
+  }
+
+  disable() {
+    if (!this.enabled || !this.blocker || !this.session) return
+    this.blocker.disableBlockingInSession(this.session)
+    this.enabled = false
+    console.log('[cool/adblock] disabled')
+  }
+
+  setAllowlist(hosts) {
+    this.allowlist = new Set(hosts.map((h) => h.trim().toLowerCase()).filter(Boolean))
+  }
+
+  getStats() {
+    // Top 10 by count.
+    const top = Array.from(this.topDomains.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 10)
+      .map(([host, count]) => ({ host, count }))
+    return {
+      enabled: this.enabled,
+      lifetimeBlocked: this.lifetimeBlocked,
+      sessionBlocked: this.sessionBlocked,
+      since: this._readKvInt('ad_block_since'),
+      topDomains: top,
+    }
+  }
+}
+
+class DownloadManager {
+  constructor() {
+    this.entries = new Map() // id -> entry
+    this.items = new Map() // id -> Electron DownloadItem (for cancel/etc)
+    this._nextId = 1
+    this._lastBroadcast = 0
+    this._broadcastTimer = null
+    this._saveDir = '' // when non-empty + skipDialog, auto-save here
+    this._skipDialog = false
+  }
+
+  setSavePolicy({ dir, skipDialog }) {
+    this._saveDir = typeof dir === 'string' ? dir : ''
+    this._skipDialog = !!skipDialog
+  }
+
+  // Pick a destination path inside saveDir that doesn't already exist,
+  // adding " (1)", " (2)" suffixes if needed. Keeps the extension intact.
+  _uniqueSavePath(saveDir, filename) {
+    const p = path.join(saveDir, filename)
+    if (!fs.existsSync(p)) return p
+    const ext = path.extname(filename)
+    const base = path.basename(filename, ext)
+    for (let i = 1; i < 1000; i++) {
+      const candidate = path.join(saveDir, `${base} (${i})${ext}`)
+      if (!fs.existsSync(candidate)) return candidate
+    }
+    return p // give up uniquification; Electron will overwrite
+  }
+
+  attach(electronSession) {
+    electronSession.on('will-download', (_event, item, webContents) => {
+      const id = String(this._nextId++)
+
+      // Auto-save mode: set the save path BEFORE Electron checks whether
+      // to prompt. Once setSavePath is called with a non-empty value, no
+      // dialog appears. We also ensure the target dir exists and avoid
+      // overwriting existing files with the same name.
+      if (this._skipDialog && this._saveDir) {
+        try {
+          if (!fs.existsSync(this._saveDir)) {
+            fs.mkdirSync(this._saveDir, { recursive: true })
+          }
+          const target = this._uniqueSavePath(this._saveDir, item.getFilename())
+          item.setSavePath(target)
+        } catch (e) {
+          console.warn('[cool/downloads] auto-save setup failed; falling back to dialog', e)
+        }
+      }
+      const entry = {
+        id,
+        filename: item.getFilename(),
+        savePath: item.getSavePath() || '',
+        url: item.getURL(),
+        sourceUrl: webContents?.getURL?.() || null,
+        totalBytes: item.getTotalBytes(),
+        receivedBytes: item.getReceivedBytes(),
+        state: 'progressing', // progressing | completed | cancelled | interrupted
+        startedAt: Date.now(),
+        endedAt: null,
+      }
+      this.entries.set(id, entry)
+      this.items.set(id, item)
+      this.broadcast(true)
+
+      item.on('updated', (_e, state) => {
+        const e2 = this.entries.get(id)
+        if (!e2) return
+        e2.receivedBytes = item.getReceivedBytes()
+        e2.totalBytes = item.getTotalBytes()
+        // savePath isn't known until after the user accepts the prompt
+        // (or Electron picks one) — refresh it on every update.
+        if (!e2.savePath) e2.savePath = item.getSavePath() || ''
+        e2.state = state === 'interrupted' ? 'interrupted' : 'progressing'
+        this.broadcast(false)
+      })
+      item.once('done', (_e, state) => {
+        const e2 = this.entries.get(id)
+        if (!e2) return
+        e2.state = state // 'completed' | 'cancelled' | 'interrupted'
+        e2.endedAt = Date.now()
+        e2.savePath = item.getSavePath() || e2.savePath
+        e2.receivedBytes = item.getReceivedBytes()
+        e2.totalBytes = item.getTotalBytes() || e2.receivedBytes
+        this.items.delete(id) // can't act on it anymore
+        this.broadcast(true)
+      })
+    })
+  }
+
+  list() {
+    // Newest first; active sorted above completed by callers if desired.
+    return Array.from(this.entries.values()).sort((a, b) => b.startedAt - a.startedAt)
+  }
+
+  cancel(id) {
+    const item = this.items.get(id)
+    if (item) {
+      try {
+        item.cancel()
+      } catch (_e) {
+        /* already done */
+      }
+    }
+  }
+
+  openFile(id) {
+    const e = this.entries.get(id)
+    if (!e || e.state !== 'completed' || !e.savePath) return
+    try {
+      require('electron').shell.openPath(e.savePath)
+    } catch (_e) {
+      /* ignore */
+    }
+  }
+
+  showInFolder(id) {
+    const e = this.entries.get(id)
+    if (!e || !e.savePath) return
+    try {
+      require('electron').shell.showItemInFolder(e.savePath)
+    } catch (_e) {
+      /* ignore */
+    }
+  }
+
+  clearCompleted() {
+    for (const [id, e] of this.entries) {
+      if (e.state !== 'progressing') this.entries.delete(id)
+    }
+    this.broadcast(true)
+  }
+
+  // Coalesce progress chatter — flush at most every 250ms. `immediate`
+  // forces a same-tick broadcast for state changes (start / done /
+  // clear) so the UI updates without lag.
+  broadcast(immediate) {
+    const now = Date.now()
+    const send = () => {
+      this._lastBroadcast = Date.now()
+      this._broadcastTimer = null
+      for (const w of BrowserWindow.getAllWindows()) {
+        try {
+          w.webContents.send('cool:downloads-update')
+        } catch (_e) {
+          /* window gone */
+        }
+      }
+    }
+    if (immediate) {
+      if (this._broadcastTimer) {
+        clearTimeout(this._broadcastTimer)
+        this._broadcastTimer = null
+      }
+      send()
+      return
+    }
+    if (this._broadcastTimer) return
+    const wait = Math.max(0, 250 - (now - this._lastBroadcast))
+    this._broadcastTimer = setTimeout(send, wait)
   }
 }
 
@@ -291,6 +663,29 @@ class TabbedBrowserWindow {
       }
     })
 
+    // Helper used here and on page-title-updated below: stamps the
+    // BrowserWindow's OS title with "<page title> — cool" so the
+    // window's titlebar / taskbar entry shows what the user is
+    // actually looking at instead of just "cool". Empty page titles
+    // fall back to hostname / URL.
+    const updateWindowTitle = (tab) => {
+      try {
+        if (!tab || !tab.webContents || tab.webContents.isDestroyed?.()) return
+        const pageTitle = (tab.webContents.getTitle() || '').trim()
+        const url = tab.webContents.getURL() || ''
+        let fallback = ''
+        try {
+          fallback = new URL(url).hostname || url
+        } catch {
+          fallback = url
+        }
+        const display = pageTitle || fallback || 'cool'
+        self.window.setTitle(display === 'cool' ? 'cool' : `${display} — cool`)
+      } catch (e) {
+        console.warn('[cool/title] setTitle failed', e?.message || e)
+      }
+    }
+
     this.tabs.on('tab-selected', function onTabSelected(tab) {
       console.log(
         '[cool/dbg] tab-selected id=',
@@ -299,6 +694,19 @@ class TabbedBrowserWindow {
         self.window.coolExtraTopOffset || 0,
       )
       self.extensions.selectTab(tab.webContents)
+      updateWindowTitle(tab)
+      // Wire page-title-updated on this tab so a delayed title (SPAs,
+      // YouTube, etc.) keeps the window title in sync. attachOnce
+      // guard prevents duplicate listeners across re-selects.
+      if (!tab._coolTitleWired) {
+        tab._coolTitleWired = true
+        tab.webContents.on('page-title-updated', () => {
+          if (self.tabs.selected === tab) updateWindowTitle(tab)
+        })
+        tab.webContents.on('did-navigate', () => {
+          if (self.tabs.selected === tab) updateWindowTitle(tab)
+        })
+      }
 
       if (self.tracker) {
         if (lastFocusedWcId != null && lastFocusedWcId !== tab.webContents.id) {
@@ -643,8 +1051,20 @@ class Browser {
       const insert = this.db.handle.prepare(
         'INSERT INTO exclusions(id, pattern, kind, reason, updated_at) VALUES (?, ?, ?, ?, ?)',
       )
+      // One-time migration: an older seed used `127.0.0.1:\d+` /
+      // `localhost:\d+` which matched ANY port and silently blocked
+      // every local-dev URL. Soft-delete those if found; the narrower
+      // :17745-only patterns get added below as part of the normal
+      // seed loop.
+      const stalePatterns = ['^https?://127\\.0\\.0\\.1:\\d+/', '^https?://localhost:\\d+/']
+      const softDeleteStale = this.db.handle.prepare(
+        'UPDATE exclusions SET deleted_at = ? WHERE pattern = ? AND deleted_at IS NULL',
+      )
       const now = Date.now()
       const tx = this.db.handle.transaction(() => {
+        for (const p of stalePatterns) {
+          softDeleteStale.run(now, p)
+        }
         for (const seed of DEFAULT_EXCLUSION_SEEDS) {
           if (!existing.has(seed.pattern)) {
             insert.run(randomUUID(), seed.pattern, seed.kind, seed.reason, now)
@@ -747,12 +1167,93 @@ class Browser {
       startWatcher(newDir)
     })
 
+    // Downloads save policy. Read once at startup so the first
+    // will-download has the right config; re-read whenever the user
+    // edits Settings → Downloads. Pushed into DownloadManager which
+    // applies it at will-download time (must be set BEFORE the OS
+    // prompt would otherwise show).
+    const applyDownloadsPolicy = () => {
+      if (!this.downloads) return
+      const dirRow = this.db.handle
+        .prepare('SELECT value FROM kv WHERE key = ?')
+        .get('settings:downloads_dir')
+      const skipRow = this.db.handle
+        .prepare('SELECT value FROM kv WHERE key = ?')
+        .get('settings:downloads_skip_dialog')
+      this.downloads.setSavePolicy({
+        dir: (dirRow && dirRow.value) || '',
+        skipDialog: !!(skipRow && skipRow.value === '1'),
+      })
+    }
+    // Defer to next tick — DownloadManager is created later in initSession().
+    setImmediate(applyDownloadsPolicy)
+    this.bus.on((evt) => {
+      if (evt.type !== 'settings.updated') return
+      if (!evt.keys.some((k) => k === 'downloads_dir' || k === 'downloads_skip_dialog')) return
+      applyDownloadsPolicy()
+    })
+
+    // Single-instance views policy. Read once + cache; refresh on
+    // settings.updated. openVisit consults this cache to decide
+    // whether to focus an existing same-domain tab.
+    this.singleInstancePolicy = { enabled: true, exempt: new Set() }
+    const applySingleInstancePolicy = () => {
+      const onRow = this.db.handle
+        .prepare('SELECT value FROM kv WHERE key = ?')
+        .get('settings:single_instance_views')
+      const exemptRow = this.db.handle
+        .prepare('SELECT value FROM kv WHERE key = ?')
+        .get('settings:single_instance_exempt')
+      this.singleInstancePolicy = {
+        enabled: !onRow || onRow.value !== '0', // default ON
+        exempt: new Set(
+          ((exemptRow && exemptRow.value) || '')
+            .split(',')
+            .map((s) => s.trim().toLowerCase())
+            .filter(Boolean),
+        ),
+      }
+    }
+    applySingleInstancePolicy()
+    this.bus.on((evt) => {
+      if (evt.type !== 'settings.updated') return
+      if (!evt.keys.some((k) => k === 'single_instance_views' || k === 'single_instance_exempt'))
+        return
+      applySingleInstancePolicy()
+    })
+
     // Serve the built graph UI from the API host so Ctrl+G opens a single
     // origin (no separate Vite dev server). Path resolves the same way as
     // the chrome UI's webui extension dir.
     const graphUiDir = app.isPackaged
       ? path.resolve(process.resourcesPath, 'ui-graph')
       : path.resolve(ROOT_DIR, 'packages', 'ui-graph', 'dist')
+
+    // Semantic indexer. Stays dormant (no model load, no work) until
+    // the user flips on `semantics.enabled` in Settings. Listening to
+    // page.updated here means every fresh scrape triggers a single
+    // embed → store cycle in the background. Indexer is exposed to
+    // the API so /semantics/* routes can drive it. Cache dir under
+    // userData so the ~22MB MiniLM weights survive restarts and don't
+    // try to land inside the webpack-bundled node_modules (unwritable).
+    this.semanticIndexer = new SemanticIndexer({
+      db: this.db.handle,
+      bus: this.bus,
+      cacheDir: path.join(app.getPath('userData'), 'transformers-cache'),
+    })
+    this.bus.onType('page.updated', (evt) => {
+      if (evt.fields?.includes('scraped')) {
+        this.semanticIndexer.enqueue(evt.pageId)
+      }
+    })
+    // Re-enqueue any pages that were never indexed (or were indexed by
+    // an older model) so a restart picks up where a prior session left
+    // off — without this, the queue stays at 0 and the model never
+    // loads, so the indexer appears wedged at "loading…" forever.
+    if (this.semanticIndexer.isEnabled()) {
+      console.log('[cool/semantics] startup backfill')
+      this.semanticIndexer.queueBackfill()
+    }
 
     this.api = new ApiServer({
       tokenDir: app.getPath('userData'),
@@ -761,6 +1262,7 @@ class Browser {
       exclusions: this.exclusions,
       controller: this.buildController(),
       graphUiDir,
+      indexer: this.semanticIndexer,
     })
     this.apiToken = this.api.token
     this.apiBase = null
@@ -863,6 +1365,30 @@ class Browser {
     return null
   }
 
+  /** Single-instance policy lookup: return the first tab whose domain
+   * matches `targetDomain`. Used to dedupe across the WHOLE domain
+   * instead of just identical URLs — opening github.com/anthropics
+   * while github.com/foo is already open should focus the existing
+   * one. Exempt domains skip this and allow multiple instances. */
+  findTabByDomain(targetDomain) {
+    if (!targetDomain) return null
+    const target = targetDomain.toLowerCase()
+    for (const win of this.windows) {
+      for (const tab of win.tabs?.tabList ?? []) {
+        if (!tab?.webContents || tab.webContents.isDestroyed?.()) continue
+        try {
+          const tabDomain = canonicalize(tab.webContents.getURL()).domain
+          if (tabDomain && tabDomain.toLowerCase() === target) {
+            return { window: win, tab }
+          }
+        } catch {
+          /* tab URL not trackable, skip */
+        }
+      }
+    }
+    return null
+  }
+
   /** Focus an existing tab + raise its window. */
   focusTab(window, tab) {
     if (!window.window.isFocused()) window.window.focus()
@@ -931,6 +1457,27 @@ class Browser {
             const visitId = this.visitTracker.currentVisitId(wcId) ?? null
             return { visitId, webContentsId: wcId }
           }
+          // Same-domain dedupe (single-instance views) — when on and
+          // the target domain isn't exempt, focus the existing
+          // same-domain tab rather than opening a second one. Falls
+          // through to the spawn path if no same-domain tab exists.
+          if (this.singleInstancePolicy?.enabled) {
+            let domain
+            try {
+              domain = canonicalize(url).domain
+            } catch {
+              domain = null
+            }
+            if (domain && !this.singleInstancePolicy.exempt.has(domain.toLowerCase())) {
+              const existingDomain = this.findTabByDomain(domain)
+              if (existingDomain) {
+                this.focusTab(existingDomain.window, existingDomain.tab)
+                const wcId = existingDomain.tab.webContents.id
+                const visitId = this.visitTracker.currentVisitId(wcId) ?? null
+                return { visitId, webContentsId: wcId }
+              }
+            }
+          }
         }
         const win = options.inNewWindow
           ? this.createWindow({ initialUrl: url })
@@ -940,6 +1487,17 @@ class Browser {
           tab = win.tabs.selected
         } else {
           tab = win.tabs.create()
+          // Carry an explicit parent-visit relationship through to the
+          // new tab's first did-navigate. Used by promoteQueuedVisit so
+          // the new active visit inherits the "spawned from page X"
+          // link that the queue row stored.
+          if (options.parentVisitId && tab?.webContents?.id != null) {
+            this.visitTracker?.setNextSpawnParent(
+              tab.webContents.id,
+              options.parentVisitId,
+              options.parentKind === 'search' ? 'search' : 'spawn',
+            )
+          }
           await tab.loadURL(url)
         }
         // The visit id is assigned asynchronously on did-navigate; poll briefly.
@@ -954,17 +1512,38 @@ class Browser {
       closeVisit: async (visitId) => {
         const found = this.findVisitTab(visitId)
         if (!found) return false
-        // Closing the only tab in a window: instead of leaving the user
-        // on a blank newtab, auto-promote the most-recently queued visit
-        // if any exists. Falls back to a plain newtab only when the
-        // queue is empty (otherwise upstream Tabs.remove would destroy
-        // the whole BrowserWindow).
-        if (found.window.tabs.tabList.length === 1) {
-          let promoted = false
+        const win = found.window
+        const tabList = win.tabs.tabList
+        const isCurrentlySelected = win.tabs.selected === found.tab
+
+        // Identify a "meaningful" sibling — any open tab other than the
+        // closing one whose URL isn't the stay-cool newtab placeholder
+        // or about:blank. If we're closing the currently-visible view
+        // and no meaningful sibling exists, upstream `tabs.remove` would
+        // either select an empty placeholder OR destroy the window. In
+        // either case the user lands on something blank. Prefer to
+        // auto-promote a queued item instead — that's a deliberate next
+        // step rather than dead air.
+        const meaningfulSibling = isCurrentlySelected
+          ? tabList.find((t) => {
+              if (t === found.tab) return false
+              const wc = t?.webContents
+              if (!wc || wc.isDestroyed?.()) return false
+              const url = wc.getURL() || ''
+              if (!url || url === 'about:blank') return false
+              if (url.includes('new-tab.html')) return false
+              return true
+            })
+          : null
+
+        const needsReplacement = isCurrentlySelected && !meaningfulSibling
+        let promoted = false
+
+        if (needsReplacement) {
           try {
             const queuedRow = self.db.handle
               .prepare(
-                `SELECT v.id AS queuedId, p.canonical_url
+                `SELECT v.id AS queuedId, v.parent_visit_id, v.parent_kind, p.canonical_url
                  FROM visits v JOIN pages p ON p.id = v.page_id
                  WHERE v.is_queued = 1 AND v.deleted_at IS NULL
                  ORDER BY v.opened_at DESC
@@ -972,7 +1551,17 @@ class Browser {
               )
               .get()
             if (queuedRow && queuedRow.canonical_url) {
-              const newTab = found.window.tabs.create()
+              const newTab = win.tabs.create()
+              // Forward the queue row's parent into the new active
+              // visit so the "this came from page X" edge survives the
+              // promote-on-close transition.
+              if (queuedRow.parent_visit_id && newTab?.webContents?.id != null) {
+                self.visitTracker?.setNextSpawnParent(
+                  newTab.webContents.id,
+                  queuedRow.parent_visit_id,
+                  queuedRow.parent_kind === 'search' ? 'search' : 'spawn',
+                )
+              }
               try {
                 newTab.loadURL(queuedRow.canonical_url)
               } catch (_e) {
@@ -988,17 +1577,20 @@ class Browser {
               promoted = true
             }
           } catch (e) {
-            console.warn('[cool] auto-promote on last-close failed', e)
+            console.warn('[cool] auto-promote on close failed', e)
           }
-          if (!promoted) {
+          // If nothing in the queue AND this is the last tab, spawn a
+          // bare newtab to keep the window alive. (Upstream would
+          // destroy the BrowserWindow when tabList empties.)
+          if (!promoted && tabList.length === 1) {
             try {
-              found.window.tabs.create()
+              win.tabs.create()
             } catch (_e) {
               /* ignore */
             }
           }
         }
-        found.window.tabs.remove(found.tab.id)
+        win.tabs.remove(found.tab.id)
         return true
       },
       focusVisit: async (visitId) => {
@@ -1017,6 +1609,12 @@ class Browser {
       resolveWebContentsId: (visitId) => {
         const found = this.findVisitTab(visitId)
         return found ? found.tab.webContents.id : null
+      },
+      getCurrentVisitId: () => {
+        const win = this.getFocusedWindow()
+        const sel = win?.tabs?.selected
+        if (!sel || !sel.webContents) return null
+        return this.visitTracker?.currentVisitId(sel.webContents.id) ?? null
       },
       scrollVisit: async (visitId, opts) => {
         const found = this.findVisitTab(visitId)
@@ -1316,7 +1914,16 @@ class Browser {
     // on the same page they would have if they'd clicked the link normally,
     // then soft-deletes the queue marker.
     ctrl.queueVisit = async (url, options = {}) => {
-      const page = self.visitRepo.upsertPage({ url, title: null })
+      // hintTitle (from anchor text / linkText) seeds the page row when
+      // we have no real title yet. upsertPage's COALESCE keeps a real
+      // title once one shows up from page-title-updated, so passing a
+      // hint never clobbers truth — but it does make the queue chip
+      // show something more useful than the bare URL until then.
+      const hintTitle =
+        typeof options.hintTitle === 'string' && options.hintTitle.trim()
+          ? options.hintTitle.trim().slice(0, 200)
+          : null
+      const page = self.visitRepo.upsertPage({ url, title: hintTitle })
       if (!page) return { visitId: null, deduped: false }
       const { visit, deduped } = self.visitRepo.queueVisit({
         pageId: page.pageId,
@@ -1339,13 +1946,20 @@ class Browser {
     ctrl.promoteQueuedVisit = async (queuedVisitId) => {
       const row = self.db.handle
         .prepare(
-          `SELECT v.id, p.canonical_url
+          `SELECT v.id, v.parent_visit_id, v.parent_kind, p.canonical_url
            FROM visits v JOIN pages p ON p.id = v.page_id
            WHERE v.id = ? AND v.is_queued = 1 AND v.deleted_at IS NULL`,
         )
         .get(queuedVisitId)
       if (!row) return { visitId: null, webContentsId: null }
-      const result = await ctrl.openVisit(row.canonical_url)
+      // Forward the queue row's parent so the new active visit row
+      // gets `parent_visit_id` = original page — the graph edge from
+      // "the page you queued this from" → "the active visit now" stays
+      // intact across promote.
+      const result = await ctrl.openVisit(row.canonical_url, {
+        parentVisitId: row.parent_visit_id ?? null,
+        parentKind: row.parent_kind ?? 'spawn',
+      })
       self.visitRepo.dequeueVisit(queuedVisitId)
       self.bus.emit({
         type: 'visit.promoted',
@@ -1354,6 +1968,18 @@ class Browser {
         at: Date.now(),
       })
       return result
+    }
+
+    ctrl.getAdBlockStats = async () => {
+      return self.adBlocker
+        ? self.adBlocker.getStats()
+        : {
+            enabled: false,
+            lifetimeBlocked: 0,
+            sessionBlocked: 0,
+            since: 0,
+            topDomains: [],
+          }
     }
 
     ctrl.getDebugSnapshot = async () => {
@@ -1662,7 +2288,8 @@ class Browser {
         if (!url) return
         const wcId = event.sender.id
         const parentVisitId = this.visitTracker?.currentVisitId(wcId) ?? null
-        await this.buildController().queueVisit(url, { parentVisitId })
+        const hintTitle = typeof msg?.text === 'string' ? msg.text : null
+        await this.buildController().queueVisit(url, { parentVisitId, hintTitle })
       } catch (e) {
         console.warn('[cool/queue] queue-link failed', e)
       }
@@ -1826,6 +2453,31 @@ class Browser {
       if (tab && typeof tab.setExtraRightInset === 'function') {
         tab.setExtraRightInset(width)
       }
+    })
+
+    // ----- Downloads pane bridge -----
+    // Chrome's DownloadsPanel calls list() on open + on every update push.
+    // Cancel / open / show-in-folder / clear-completed go through here too.
+    ipcMain.handle('cool:downloads-list', async () => {
+      return this.downloads ? this.downloads.list() : []
+    })
+    ipcMain.on('cool:downloads-cancel', (_e, payload) => {
+      if (!this.downloads) return
+      const id = String(payload?.id ?? '')
+      if (id) this.downloads.cancel(id)
+    })
+    ipcMain.on('cool:downloads-open', (_e, payload) => {
+      if (!this.downloads) return
+      const id = String(payload?.id ?? '')
+      if (id) this.downloads.openFile(id)
+    })
+    ipcMain.on('cool:downloads-show', (_e, payload) => {
+      if (!this.downloads) return
+      const id = String(payload?.id ?? '')
+      if (id) this.downloads.showInFolder(id)
+    })
+    ipcMain.on('cool:downloads-clear', () => {
+      if (this.downloads) this.downloads.clearCompleted()
     })
 
     // ----- Floating bubble popover (chrome-extension `?mode=popover`) -----
@@ -2044,11 +2696,15 @@ class Browser {
       'midi',
       'speaker-selection',
       'openExternal',
+      // Web Serial — port-pick prompt below is the consent gate, so the
+      // permission itself is allowed. Used for esptool-js / web flashers
+      // talking to ESP devices over USB-serial.
+      'serial',
       // PermissionCheckHandler-specific values for WebAuthn passkey flows:
       'webauthn-create',
       'webauthn-get',
     ])
-    const DENIED = new Set(['usb', 'serial', 'hid', 'midiSysex'])
+    const DENIED = new Set(['usb', 'hid', 'midiSysex'])
     this.session.setPermissionRequestHandler((_wc, permission, callback) => {
       if (DENIED.has(permission)) return callback(false)
       if (ALLOWED.has(permission)) return callback(true)
@@ -2059,6 +2715,110 @@ class Browser {
       if (DENIED.has(permission)) return false
       if (ALLOWED.has(permission)) return true
       return true
+    })
+
+    // Web Serial port picker. Fires when a page calls
+    // navigator.serial.requestPort(). We show a native menu at the cursor
+    // with every available port; click one to grant access, dismiss to
+    // cancel. The follow-up setDevicePermissionHandler greenlights any
+    // serial port the user already picked so reloads don't re-prompt.
+    this.session.on('select-serial-port', (event, portList, webContents, callback) => {
+      event.preventDefault()
+      if (!portList || portList.length === 0) {
+        callback('')
+        return
+      }
+      const win = this.getWindowFromWebContents(webContents)
+      const items = portList.map((p) => {
+        const vidPid =
+          p.vendorId && p.productId
+            ? ` (${String(p.vendorId).padStart(4, '0').toUpperCase()}:${String(p.productId)
+                .padStart(4, '0')
+                .toUpperCase()})`
+            : ''
+        const label = `${p.portName || p.displayName || p.portId}${
+          p.displayName && p.displayName !== p.portName ? ' — ' + p.displayName : ''
+        }${vidPid}`
+        return new MenuItem({
+          label,
+          click: () => callback(p.portId),
+        })
+      })
+      items.push(
+        new MenuItem({ type: 'separator' }),
+        new MenuItem({ label: 'Cancel', click: () => callback('') }),
+      )
+      const menu = Menu.buildFromTemplate(items)
+      if (win) menu.popup({ window: win })
+      else menu.popup()
+    })
+    // Persist the user's port pick: any subsequent permission check for
+    // a serial port the page already obtained returns true so reloads
+    // and re-opens don't re-prompt. Other device classes (usb/hid) stay
+    // denied because they're not in our ALLOWED list.
+    this.session.setDevicePermissionHandler((details) => {
+      if (details.deviceType === 'serial') return true
+      return false
+    })
+
+    // Downloads tracker — listens for will-download on the default
+    // session, broadcasts state changes to the chrome's DownloadsPanel.
+    this.downloads = new DownloadManager()
+    this.downloads.attach(this.session)
+
+    // Built-in ad blocker — wraps @ghostery/adblocker-electron with our
+    // own counters + allowlist. Deferred to next tick because db + bus
+    // are wired in initCool() which runs after initSession().
+    setImmediate(() => {
+      if (!this.db?.handle || !this.bus) {
+        console.warn('[cool/adblock] db/bus not ready, skipping init')
+        return
+      }
+      this.adBlocker = new AdBlocker({
+        db: this.db.handle,
+        cacheDir: app.getPath('userData'),
+      })
+      const applyAdBlockPolicy = async () => {
+        const enabledRow = this.db.handle
+          .prepare('SELECT value FROM kv WHERE key = ?')
+          .get('settings:ad_block_enabled')
+        const allowlistRow = this.db.handle
+          .prepare('SELECT value FROM kv WHERE key = ?')
+          .get('settings:ad_block_allowlist')
+        const cookieRow = this.db.handle
+          .prepare('SELECT value FROM kv WHERE key = ?')
+          .get('settings:cookie_banner_killer')
+        const wantEnabled = !enabledRow || enabledRow.value !== '0' // default ON
+        const includeCookies = !cookieRow || cookieRow.value !== '0' // default ON
+        const hosts = ((allowlistRow && allowlistRow.value) || '')
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+        this.adBlocker.setAllowlist(hosts)
+        if (wantEnabled) {
+          try {
+            await this.adBlocker.enable(this.session, includeCookies)
+          } catch (e) {
+            console.warn('[cool/adblock] enable failed', e)
+          }
+        } else if (!wantEnabled && this.adBlocker.enabled) {
+          this.adBlocker.disable()
+        }
+      }
+      applyAdBlockPolicy()
+      this.bus.on((evt) => {
+        if (evt.type !== 'settings.updated') return
+        if (
+          !evt.keys.some(
+            (k) =>
+              k === 'ad_block_enabled' ||
+              k === 'ad_block_allowlist' ||
+              k === 'cookie_banner_killer',
+          )
+        )
+          return
+        applyAdBlockPolicy()
+      })
     })
 
     this.session.serviceWorkers.on('running-status-changed', (event) => {
@@ -2196,7 +2956,27 @@ class Browser {
       } else if (k === 'f' && !shift) {
         e.preventDefault()
         try {
+          // Shift keyboard focus from the page WebContentsView to the
+          // chrome host so the FindPanel's input can immediately receive
+          // keystrokes. Without this, the input mounts but typing still
+          // goes to the page.
+          win.webContents.focus()
           win.webContents.send('cool:toggle-find')
+        } catch (_e) {
+          /* host gone */
+        }
+      } else if (k === 'j' && !shift) {
+        e.preventDefault()
+        try {
+          win.webContents.send('cool:toggle-downloads')
+        } catch (_e) {
+          /* host gone */
+        }
+      } else if (k === 'p' && shift) {
+        e.preventDefault()
+        try {
+          win.webContents.focus()
+          win.webContents.send('cool:toggle-command-palette')
         } catch (_e) {
           /* host gone */
         }
@@ -2312,12 +3092,17 @@ class Browser {
       const linkUrl = params.linkURL || ''
       if (linkUrl) {
         const parentVisitId = this.visitTracker?.currentVisitId(webContents.id) ?? null
+        // params.linkText is the anchor's visible text — use as hint
+        // title so the queue chip shows something meaningful before
+        // the page actually loads.
+        const rawText = (params.linkText || '').replace(/\s+/g, ' ').trim()
+        const hintTitle = rawText.slice(0, 200) || null
         prefixItems.push(
           new MenuItem({
             label: 'Queue for later',
             click: () => {
               this.buildController()
-                .queueVisit(linkUrl, { parentVisitId })
+                .queueVisit(linkUrl, { parentVisitId, hintTitle })
                 .catch((err) => console.warn('[cool/queue] menu queue failed', err))
             },
           }),

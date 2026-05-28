@@ -15,7 +15,9 @@ import { registerMetaRoutes } from './routes/meta'
 import { registerChromeRoutes } from './routes/chrome'
 import { registerSettingsRoutes } from './routes/settings'
 import { registerUserscriptRoutes } from './routes/userscripts'
+import { registerSemanticsRoutes } from './routes/semantics'
 import { UserscriptRepo } from '../userscripts/repo'
+import type { SemanticIndexer } from '../semantics/indexer'
 
 export interface ApiOptions {
   /** Directory to store api_token.txt (typically Electron userData). */
@@ -30,6 +32,8 @@ export interface ApiOptions {
   bus: EventBus
   exclusions: ExclusionSet
   controller: BrowserController
+  /** Optional — if provided, /semantics/* and /pages/:id/similar routes are registered. */
+  indexer?: SemanticIndexer
 }
 
 export class ApiServer {
@@ -109,6 +113,12 @@ export class ApiServer {
       repo: new UserscriptRepo(this.opts.db),
       bus: this.opts.bus,
     })
+    if (this.opts.indexer) {
+      await registerSemanticsRoutes(fastify, {
+        db: this.opts.db,
+        indexer: this.opts.indexer,
+      })
+    }
 
     // WebSocket event stream. Clients connect with Authorization header.
     fastify.get('/events', { websocket: true }, (socket /* SocketStream */) => {

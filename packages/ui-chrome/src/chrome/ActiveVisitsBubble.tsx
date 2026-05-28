@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { tokens } from '../styles/tokens'
 import type { ChromeTab } from '../hooks/useChromeTabs'
 import { useQueuedVisits } from '../hooks/useQueuedVisits'
+import { isStayCoolPage } from '../utils/stayCool'
 
 declare global {
   interface Window {
@@ -85,7 +86,11 @@ export function ActiveVisitsBubble({
     })
   }
 
-  const activeCount = tabs.length
+  // Exclude the stay-cool fallback page from the count — it's a
+  // standby state, not a meaningful visit. The popover itself still
+  // lists them (so the user can switch between blank tabs if they
+  // really want to), only the bubble count is filtered.
+  const activeCount = tabs.filter((t) => !isStayCoolPage(t.url)).length
   const queuedCount = queued.length
 
   return (

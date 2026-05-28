@@ -1,6 +1,7 @@
 import { forwardRef, useEffect, useRef, useState } from 'react'
 import { tokens } from '../styles/tokens'
 import { buildGraphUrl, config } from '../config'
+import { isStayCoolPage } from '../utils/stayCool'
 
 // Exposed by the shell preload via contextBridge. Asks main to reserve
 // vertical space for the dropdown so it isn't occluded by the page view.
@@ -38,7 +39,12 @@ export const Urlbar = forwardRef<HTMLInputElement, Props>(function Urlbar(
   { url, onSubmit, onFocusChange }: Props,
   ref,
 ) {
-  const [value, setValue] = useState(url)
+  // Treat the stay-cool fallback URL as "no URL" — the input shows an
+  // empty value with a "click here to start" placeholder instead of
+  // exposing the internal chrome-extension://…/new-tab.html string.
+  const stayCool = isStayCoolPage(url)
+  const displayUrl = stayCool ? '' : url
+  const [value, setValue] = useState(displayUrl)
   const [focused, setFocused] = useState(false)
   const wrapRef = useRef<HTMLDivElement | null>(null)
 
@@ -49,8 +55,8 @@ export const Urlbar = forwardRef<HTMLInputElement, Props>(function Urlbar(
   }, [focused, onFocusChange])
 
   useEffect(() => {
-    if (!focused) setValue(url)
-  }, [url, focused])
+    if (!focused) setValue(displayUrl)
+  }, [displayUrl, focused])
 
   // Clicks outside dismiss the overlay without committing.
   useEffect(() => {
@@ -130,13 +136,13 @@ export const Urlbar = forwardRef<HTMLInputElement, Props>(function Urlbar(
             onSubmit(resolveSubmission(value))
             setFocused(false)
           } else if (e.key === 'Escape') {
-            setValue(url)
+            setValue(displayUrl)
             setFocused(false)
             ;(e.target as HTMLInputElement).blur()
           }
         }}
         spellCheck={false}
-        placeholder="search history or enter URL"
+        placeholder={stayCool ? 'click here to start' : 'search history or enter URL'}
         style={{
           width: '100%',
           height: '1.6rem',
@@ -178,6 +184,32 @@ function FullScreenOverlay({
   // Position relative to the viewport (not the URL bar) so the overlay can
   // fill the entire cleared page-area below the toolbar. Suggestions are
   // not rendered — the graph itself filters + balloons matches per node.
+  const [favOnly, setFavOnly] = useState(false)
+  const [listMode, setListMode] = useState(false)
+  // Push the favorites-only state into the graph iframe. The iframe
+  // receives via window.message and updates its local filter, then
+  // refreshes sigma.
+  useEffect(() => {
+    iframeRef.current?.contentWindow?.postMessage({ type: 'cool:filter-starred', on: favOnly }, '*')
+  }, [favOnly, iframeRef])
+  useEffect(() => {
+    iframeRef.current?.contentWindow?.postMessage({ type: 'cool:list-mode', on: listMode }, '*')
+  }, [listMode, iframeRef])
+  // Iframe (graph) bubbles hotkey requests up here — chrome owns the
+  // canonical toggle state so the pill display and the iframe filter
+  // never drift apart.
+  useEffect(() => {
+    const onMsg = (e: MessageEvent) => {
+      if (!e.data || typeof e.data !== 'object') return
+      if (e.data.type === 'cool:request-toggle-favorites') {
+        setFavOnly((v) => !v)
+      } else if (e.data.type === 'cool:request-toggle-list-mode') {
+        setListMode((v) => !v)
+      }
+    }
+    window.addEventListener('message', onMsg)
+    return () => window.removeEventListener('message', onMsg)
+  }, [])
   return (
     <div
       style={{
@@ -197,7 +229,16 @@ function FullScreenOverlay({
         <iframe
           ref={iframeRef}
           src={graphUrl}
-          onLoad={onIframeLoad}
+          onLoad={() => {
+            onIframeLoad()
+            // Re-send the current toggle on iframe (re)load so a
+            // page-internal navigation in the iframe doesn't drop the
+            // user's setting silently.
+            iframeRef.current?.contentWindow?.postMessage(
+              { type: 'cool:filter-starred', on: favOnly },
+              '*',
+            )
+          }}
           title="Graph overlay"
           style={{
             width: '100%',
@@ -208,6 +249,87 @@ function FullScreenOverlay({
           }}
         />
       )}
+      <button
+        onClick={() => setListMode((v) => !v)}
+        title={
+          listMode
+            ? 'List view — click for grid (or press L)'
+            : 'List view (favorites pinned top, press L)'
+        }
+        style={{
+          position: 'absolute',
+          top: 12,
+          right: 116,
+          height: 26,
+          padding: '0 12px',
+          display: 'flex',
+          alignItems: 'center',
+          gap: 6,
+          background: listMode ? tokens.accent : 'rgba(20, 20, 34, 0.92)',
+          backdropFilter: 'blur(6px)',
+          border: `1px solid ${listMode ? tokens.accent : tokens.border}`,
+          borderRadius: 999,
+          color: listMode ? tokens.bg : tokens.textMuted,
+          cursor: 'pointer',
+          fontSize: 11.5,
+          fontWeight: 600,
+          lineHeight: 1,
+          boxShadow: '0 6px 18px rgba(0,0,0,0.5)',
+          zIndex: 1,
+        }}
+        onMouseEnter={(e) => {
+          if (listMode) return
+          e.currentTarget.style.color = tokens.text
+          e.currentTarget.style.borderColor = tokens.accent
+        }}
+        onMouseLeave={(e) => {
+          if (listMode) return
+          e.currentTarget.style.color = tokens.textMuted
+          e.currentTarget.style.borderColor = tokens.border
+        }}
+      >
+        ☰ list
+      </button>
+      <button
+        onClick={() => setFavOnly((v) => !v)}
+        title={
+          favOnly ? 'Showing only saved pages — click to show all' : 'Show only saved pages (★)'
+        }
+        style={{
+          position: 'absolute',
+          top: 12,
+          right: 46,
+          height: 26,
+          padding: '0 12px',
+          display: 'flex',
+          alignItems: 'center',
+          gap: 6,
+          background: favOnly ? tokens.accent : 'rgba(20, 20, 34, 0.92)',
+          backdropFilter: 'blur(6px)',
+          border: `1px solid ${favOnly ? tokens.accent : tokens.border}`,
+          borderRadius: 999,
+          color: favOnly ? tokens.bg : tokens.textMuted,
+          cursor: 'pointer',
+          fontSize: 11.5,
+          fontWeight: 600,
+          lineHeight: 1,
+          boxShadow: '0 6px 18px rgba(0,0,0,0.5)',
+          zIndex: 1,
+        }}
+        onMouseEnter={(e) => {
+          if (favOnly) return
+          e.currentTarget.style.color = tokens.text
+          e.currentTarget.style.borderColor = tokens.accent
+        }}
+        onMouseLeave={(e) => {
+          if (favOnly) return
+          e.currentTarget.style.color = tokens.textMuted
+          e.currentTarget.style.borderColor = tokens.border
+        }}
+      >
+        <span style={{ fontSize: 13, lineHeight: 1 }}>★</span>
+        only
+      </button>
       <button
         onClick={onClose}
         title="Close (Esc)"

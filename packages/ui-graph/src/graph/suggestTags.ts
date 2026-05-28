@@ -214,6 +214,65 @@ const STOPWORDS = new Set<string>([
   'publish',
   'refresh',
   'reload',
+  // YouTube / video-site chrome — scraped_text pulls these from
+  // sidebars, watch-history rails, and player UI. They drown out the
+  // page's actual topical words.
+  'video',
+  'videos',
+  'watch',
+  'watching',
+  'watched',
+  'view',
+  'views',
+  'viewer',
+  'viewers',
+  'play',
+  'plays',
+  'played',
+  'playing',
+  'paused',
+  'mute',
+  'muted',
+  'autoplay',
+  'loop',
+  'loaded',
+  'channel',
+  'channels',
+  'subscribe',
+  'subscribed',
+  'subscriber',
+  'subscribers',
+  'mix',
+  'playlist',
+  'playlists',
+  'shorts',
+  'short',
+  'live',
+  'stream',
+  'streaming',
+  'ago',
+  'agoliveplaylist',
+  'month',
+  'months',
+  'week',
+  'weeks',
+  'hour',
+  'hours',
+  'minute',
+  'minutes',
+  'second',
+  'seconds',
+  'share',
+  'shared',
+  'save',
+  'saved',
+  'download',
+  'upload',
+  'uploaded',
+  'recommended',
+  'trending',
+  'popular',
+  'latest',
 ])
 
 export interface Suggestion {
@@ -229,21 +288,44 @@ export interface Suggestion {
 export function suggestTags(
   text: string | null | undefined,
   existing: ReadonlySet<string>,
-  options: { limit?: number; minCount?: number } = {},
+  options: {
+    limit?: number
+    minCount?: number
+    /** Page title — words here are weighted heavier than scraped body
+     * text. Crucial for sites whose body is dominated by chrome UI
+     * (YouTube sidebars, news rails) and whose title carries the
+     * page's actual topic. */
+    title?: string | null
+    /** Multiplier applied to title tokens (default 5×). */
+    titleWeight?: number
+  } = {},
 ): Suggestion[] {
-  if (!text) return []
+  if (!text && !options.title) return []
   const limit = options.limit ?? 10
   const minCount = options.minCount ?? 2
+  const titleWeight = options.titleWeight ?? 5
 
   const counts = new Map<string, number>()
+  const accept = (w: string): boolean => {
+    if (w.length < 3) return false
+    if (STOPWORDS.has(w)) return false
+    if (existing.has(w)) return false
+    if (/^\d+$/.test(w)) return false
+    return true
+  }
+  const titleTokens = options.title
+    ? (options.title.toLowerCase().match(/[a-z][a-z0-9'-]{2,}/g) ?? [])
+    : []
+  for (const t of titleTokens) {
+    const w = t.replace(/^[-']+|[-']+$/g, '')
+    if (!accept(w)) continue
+    counts.set(w, (counts.get(w) ?? 0) + titleWeight)
+  }
   // Match word-ish tokens; permissive enough to catch hyphenated names.
-  const tokens = text.toLowerCase().match(/[a-z][a-z0-9'-]{2,}/g) ?? []
+  const tokens = text ? (text.toLowerCase().match(/[a-z][a-z0-9'-]{2,}/g) ?? []) : []
   for (const t of tokens) {
     const w = t.replace(/^[-']+|[-']+$/g, '')
-    if (w.length < 3) continue
-    if (STOPWORDS.has(w)) continue
-    if (existing.has(w)) continue
-    if (/^\d+$/.test(w)) continue
+    if (!accept(w)) continue
     counts.set(w, (counts.get(w) ?? 0) + 1)
   }
 

@@ -48,6 +48,12 @@ export interface BrowserController {
   /** Lookup the active visit's webContents id (for CDP-backed operations). */
   resolveWebContentsId(visitId: string): number | null
 
+  /** Visit id of the currently-selected tab on the focused window. Used by
+   * the bubble popover so it can sort + highlight the active row the user
+   * is currently looking at. Returns null when no window has a focused tab
+   * with a tracked visit. */
+  getCurrentVisitId(): string | null
+
   // ----- Page-driving primitives (used by agent endpoints) -----
 
   /** Scroll to absolute pixel coords; behavior 'smooth' or 'auto'. */
@@ -113,6 +119,18 @@ export interface BrowserController {
    * heavyweight introspection (DOM, screenshots) here.
    */
   getDebugSnapshot(): Promise<DebugSnapshot>
+
+  /** Live ad-blocker stats for the Settings → Ad block panel. */
+  getAdBlockStats?(): Promise<AdBlockStats>
+}
+
+export interface AdBlockStats {
+  enabled: boolean
+  lifetimeBlocked: number
+  sessionBlocked: number
+  /** Epoch ms when the user first enabled the blocker. 0 = never. */
+  since: number
+  topDomains: Array<{ host: string; count: number }>
 }
 
 export interface DebugSnapshot {

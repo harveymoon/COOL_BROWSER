@@ -83,6 +83,80 @@ export interface ApiSettings {
   hidden_extensions: string
   /** Absolute path of the directory cool watches for `.user.js` files. */
   userscripts_dir: string
+  /** Default download destination (absolute path). Empty = ask each time. */
+  downloads_dir: string
+  /** '1' to skip the save-as dialog and auto-save to downloads_dir. */
+  downloads_skip_dialog: string
+  /** JSON-encoded ToolbarLayout array. Empty string = use default. */
+  toolbar_layout: string
+  /** Comma-separated extension IDs in their toolbar display order. */
+  extensions_order: string
+  /** '1' to focus an existing tab when opening a URL whose domain
+   * already has an active visit. */
+  single_instance_views: string
+  /** Comma-separated hostnames that are exempt from the rule above. */
+  single_instance_exempt: string
+  /** '1' to enable the built-in EasyList ad blocker. */
+  ad_block_enabled: string
+  /** Comma-separated hostnames where ad blocking is suppressed. */
+  ad_block_allowlist: string
+  /** '1' to additionally load cookie banner filter lists. */
+  cookie_banner_killer: string
+  /** Lifetime count of blocked requests (string of integer). */
+  ad_block_total: string
+  /** Epoch ms when the user first enabled the blocker. */
+  ad_block_since: string
+}
+
+export interface ApiSemanticsTopic {
+  id: string
+  label: string | null
+  count: number
+}
+
+export interface ApiSemanticsStatus {
+  enabled: boolean
+  modelReady: boolean
+  indexed: number
+  total: number
+  queueDepth: number
+  lastBuiltAt: number
+  topicCount: number
+  topics: ApiSemanticsTopic[]
+}
+
+export interface ApiSimilarPage {
+  page_id: string
+  score: number
+  canonical_url: string
+  domain: string
+  title: string | null
+}
+
+export interface ApiTopicCandidate {
+  term: string
+  score: number
+  source: 'self' | 'neighbor'
+}
+
+export interface ApiAdBlockStats {
+  enabled: boolean
+  lifetimeBlocked: number
+  sessionBlocked: number
+  since: number
+  topDomains: Array<{ host: string; count: number }>
+}
+
+export interface ApiSemanticsAssignment {
+  page_id: string
+  topic_id: string
+  score: number
+}
+
+export interface ApiSemanticsEdge {
+  from: string
+  to: string
+  score: number
 }
 
 export interface ApiExtension {
@@ -152,6 +226,19 @@ export interface ApiClient {
   ): Promise<ApiUserscript>
   deleteUserscript(id: string): Promise<void>
   pickFolder(opts?: { title?: string; defaultPath?: string }): Promise<{ path: string | null }>
+  adBlockStats(): Promise<ApiAdBlockStats>
+  semanticsStatus(): Promise<ApiSemanticsStatus>
+  setSemanticsEnabled(enabled: boolean): Promise<{ enabled: boolean }>
+  semanticsReindex(): Promise<{ queued: number }>
+  semanticsRecluster(k?: number): Promise<{ topics: ApiSemanticsTopic[] }>
+  semanticsClear(): Promise<{ cleared: boolean }>
+  /** Bulk page → topic mappings. Empty array when semantics is off or
+   * recluster hasn't run yet. */
+  semanticsAssignments(): Promise<ApiSemanticsAssignment[]>
+  /** Server-computed top-K similarity edges above `threshold`. */
+  semanticsEdges(opts?: { threshold?: number; topK?: number }): Promise<ApiSemanticsEdge[]>
+  pageSimilar(pageId: string, opts?: { n?: number; minScore?: number }): Promise<ApiSimilarPage[]>
+  pageTopicCandidates(pageId: string): Promise<ApiTopicCandidate[]>
 }
 
 /**
@@ -304,6 +391,56 @@ export function useApi(): ApiClient {
         if (!res.ok) throw new Error(`${res.status} on DELETE /userscripts/${id}`)
       },
       pickFolder: (opts = {}) => post<{ path: string | null }>('/chrome/pick-folder', opts),
+      adBlockStats: () => get<ApiAdBlockStats>('/adblock/stats'),
+      semanticsStatus: () => get<ApiSemanticsStatus>('/semantics/status'),
+      setSemanticsEnabled: async (enabled) => {
+        const res = await fetch(base + '/semantics/enabled', {
+          method: 'PUT',
+          headers: { ...headers, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ enabled }),
+        })
+        if (!res.ok) throw new Error(`${res.status} on PUT /semantics/enabled`)
+        return (await res.json()) as { enabled: boolean }
+      },
+      semanticsReindex: () => post<{ queued: number }>('/semantics/reindex'),
+      semanticsRecluster: (k) =>
+        post<{ topics: ApiSemanticsTopic[] }>(
+          '/semantics/recluster',
+          typeof k === 'number' ? { k } : undefined,
+        ),
+      semanticsAssignments: async () => {
+        const res = await get<{ assignments: ApiSemanticsAssignment[] }>('/semantics/assignments')
+        return res.assignments
+      },
+      semanticsEdges: async (opts = {}) => {
+        const qs = new URLSearchParams()
+        if (typeof opts.threshold === 'number') qs.set('threshold', String(opts.threshold))
+        if (typeof opts.topK === 'number') qs.set('topK', String(opts.topK))
+        const path = '/semantics/edges' + (qs.size > 0 ? '?' + qs.toString() : '')
+        const res = await get<{ edges: ApiSemanticsEdge[] }>(path)
+        return res.edges
+      },
+      semanticsClear: async () => {
+        const res = await fetch(base + '/semantics/index', {
+          method: 'DELETE',
+          headers,
+        })
+        if (!res.ok) throw new Error(`${res.status} on DELETE /semantics/index`)
+        return (await res.json()) as { cleared: boolean }
+      },
+      pageSimilar: (pageId, opts = {}) => {
+        const q = new URLSearchParams()
+        if (opts.n != null) q.set('n', String(opts.n))
+        if (opts.minScore != null) q.set('minScore', String(opts.minScore))
+        const tail = q.toString() ? '?' + q.toString() : ''
+        return get<{ items: ApiSimilarPage[] }>(`/pages/${pageId}/similar${tail}`).then(
+          (r) => r.items,
+        )
+      },
+      pageTopicCandidates: (pageId) =>
+        get<{ candidates: ApiTopicCandidate[] }>(`/pages/${pageId}/topic-candidates`).then(
+          (r) => r.candidates,
+        ),
     }
   }, [])
 }

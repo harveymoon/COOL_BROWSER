@@ -48,10 +48,13 @@ export const DEFAULT_EXCLUSION_SEEDS: ReadonlyArray<{
   kind: 'domain' | 'regex'
   reason: string
 }> = [
-  // cool's own infra — graph view, settings page, API itself.
-  // These would otherwise create big confusing self-referential nodes.
-  { pattern: '^https?://127\\.0\\.0\\.1:\\d+/', kind: 'regex', reason: 'cool internal' },
-  { pattern: '^https?://localhost:\\d+/', kind: 'regex', reason: 'cool internal' },
+  // cool's own infra — graph view, settings page, API itself. Scoped
+  // to port 17745 only so local dev work (Vite/Next/Django on 5173,
+  // 8080, 8765, etc.) is still tracked. Earlier we matched any port;
+  // that silently blocked all localhost development work from showing
+  // up in visits / graph / star.
+  { pattern: '^https?://127\\.0\\.0\\.1:17745/', kind: 'regex', reason: 'cool internal' },
+  { pattern: '^https?://localhost:17745/', kind: 'regex', reason: 'cool internal' },
   // common password managers
   { pattern: '1password.com', kind: 'domain', reason: 'password manager' },
   { pattern: 'bitwarden.com', kind: 'domain', reason: 'password manager' },

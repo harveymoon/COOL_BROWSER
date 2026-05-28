@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { tokens } from '../styles/tokens'
 import { apiFetch, config } from '../config'
+import { useQueuedVisits } from '../hooks/useQueuedVisits'
 
 type Layout = 'grid' | 'list'
 type SortKey = 'date' | 'title' | 'domain'
@@ -54,22 +55,41 @@ export function ActiveViewsOverlay({ onClose }: Props) {
     }
   }, [])
 
-  const sorted = useMemo(() => {
-    const arr = visits.slice()
-    if (sortKey === 'date') arr.sort((a, b) => b.opened_at - a.opened_at)
+  const { queued, promote, dequeue } = useQueuedVisits()
+
+  const sortVisits = <
+    T extends { title: string | null; canonical_url: string; domain: string; opened_at: number },
+  >(
+    arr: T[],
+  ): T[] => {
+    const copy = arr.slice()
+    if (sortKey === 'date') copy.sort((a, b) => b.opened_at - a.opened_at)
     else if (sortKey === 'title')
-      arr.sort((a, b) =>
+      copy.sort((a, b) =>
         (a.title || a.canonical_url).localeCompare(b.title || b.canonical_url, undefined, {
           sensitivity: 'base',
         }),
       )
-    else arr.sort((a, b) => a.domain.localeCompare(b.domain))
-    return arr
-  }, [visits, sortKey])
+    else copy.sort((a, b) => a.domain.localeCompare(b.domain))
+    return copy
+  }
+
+  const sorted = useMemo(() => sortVisits(visits), [visits, sortKey])
+  const sortedQueued = useMemo(() => sortVisits(queued), [queued, sortKey])
 
   async function focusVisit(visitId: string) {
     try {
       await apiFetch(`/visits/${visitId}/focus`, { method: 'POST' })
+      onClose()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    }
+  }
+
+  async function promoteQueued(visitId: string) {
+    try {
+      await promote(visitId)
+      // promote opens + focuses the new active visit on the main side.
       onClose()
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
@@ -111,8 +131,11 @@ export function ActiveViewsOverlay({ onClose }: Props) {
           color: tokens.text,
         }}
       >
-        <span style={{ fontWeight: 600 }}>Active visits</span>
-        <span style={{ color: tokens.textDim }}>· {sorted.length}</span>
+        <span style={{ fontWeight: 600 }}>Visits</span>
+        <span style={{ color: tokens.textDim }}>
+          · {sorted.length} active
+          {sortedQueued.length > 0 ? ` · ${sortedQueued.length} queued` : ''}
+        </span>
         <span style={{ flex: 1 }} />
 
         <span
@@ -178,38 +201,83 @@ export function ActiveViewsOverlay({ onClose }: Props) {
 
       {/* Body: scrollable grid or list */}
       <div style={{ flex: 1, overflowY: 'auto', padding: 16 }}>
-        {sorted.length === 0 ? (
+        {sorted.length === 0 && sortedQueued.length === 0 ? (
           <div style={{ color: tokens.textDim, textAlign: 'center', marginTop: 60, fontSize: 12 }}>
-            No open visits.
-          </div>
-        ) : layout === 'grid' ? (
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
-              gap: 14,
-            }}
-          >
-            {sorted.map((v) => (
-              <GridCard
-                key={v.id}
-                visit={v}
-                thumb={thumbnailUrl(v.page_id)}
-                onClick={() => focusVisit(v.id)}
-              />
-            ))}
+            No open or queued visits.
           </div>
         ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            {sorted.map((v) => (
-              <ListRow
-                key={v.id}
-                visit={v}
-                thumb={thumbnailUrl(v.page_id)}
-                onClick={() => focusVisit(v.id)}
-              />
-            ))}
-          </div>
+          <>
+            {sorted.length > 0 && (
+              <Section title="Active" count={sorted.length}>
+                {layout === 'grid' ? (
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
+                      gap: 14,
+                    }}
+                  >
+                    {sorted.map((v) => (
+                      <GridCard
+                        key={v.id}
+                        visit={v}
+                        thumb={thumbnailUrl(v.page_id)}
+                        onClick={() => focusVisit(v.id)}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {sorted.map((v) => (
+                      <ListRow
+                        key={v.id}
+                        visit={v}
+                        thumb={thumbnailUrl(v.page_id)}
+                        onClick={() => focusVisit(v.id)}
+                      />
+                    ))}
+                  </div>
+                )}
+              </Section>
+            )}
+            {sortedQueued.length > 0 && (
+              <Section title="Queued" count={sortedQueued.length} dimmed>
+                {layout === 'grid' ? (
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
+                      gap: 14,
+                    }}
+                  >
+                    {sortedQueued.map((v) => (
+                      <GridCard
+                        key={v.id}
+                        visit={v}
+                        thumb={thumbnailUrl(v.page_id)}
+                        onClick={() => promoteQueued(v.id)}
+                        queued
+                        onDequeue={() => dequeue(v.id)}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {sortedQueued.map((v) => (
+                      <ListRow
+                        key={v.id}
+                        visit={v}
+                        thumb={thumbnailUrl(v.page_id)}
+                        onClick={() => promoteQueued(v.id)}
+                        queued
+                        onDequeue={() => dequeue(v.id)}
+                      />
+                    ))}
+                  </div>
+                )}
+              </Section>
+            )}
+          </>
         )}
       </div>
     </div>
@@ -220,25 +288,26 @@ function GridCard({
   visit,
   thumb,
   onClick,
+  queued,
+  onDequeue,
 }: {
-  visit: ApiVisit
+  visit: Pick<ApiVisit, 'id' | 'page_id' | 'canonical_url' | 'domain' | 'title'>
   thumb: string
   onClick: () => void
+  queued?: boolean
+  onDequeue?: () => void
 }) {
   return (
-    <button
-      onClick={onClick}
-      title={visit.canonical_url}
+    <div
       style={{
+        position: 'relative',
         display: 'flex',
         flexDirection: 'column',
         gap: 6,
         padding: 8,
         background: tokens.surface,
-        border: `1px solid ${tokens.border}`,
+        border: queued ? `1px dashed ${tokens.border}` : `1px solid ${tokens.border}`,
         borderRadius: 8,
-        cursor: 'pointer',
-        textAlign: 'left',
         overflow: 'hidden',
       }}
       onMouseEnter={(e) => {
@@ -248,101 +317,43 @@ function GridCard({
         e.currentTarget.style.borderColor = tokens.border
       }}
     >
-      <div
+      <button
+        onClick={onClick}
+        title={queued ? `Promote — ${visit.canonical_url}` : visit.canonical_url}
         style={{
-          aspectRatio: '16 / 10',
-          background: tokens.surfaceMuted,
-          borderRadius: 4,
-          overflow: 'hidden',
           display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
+          flexDirection: 'column',
+          gap: 6,
+          background: 'transparent',
+          border: 'none',
+          padding: 0,
+          cursor: 'pointer',
+          textAlign: 'left',
+          color: 'inherit',
+          font: 'inherit',
         }}
       >
-        <img
-          src={thumb}
-          alt=""
-          style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-          onError={(e) => {
-            ;(e.currentTarget as HTMLImageElement).style.display = 'none'
+        <div
+          style={{
+            aspectRatio: '16 / 10',
+            background: tokens.surfaceMuted,
+            borderRadius: 4,
+            overflow: 'hidden',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            opacity: queued ? 0.55 : 1,
           }}
-        />
-      </div>
-      <div
-        style={{
-          fontSize: 12,
-          color: tokens.text,
-          overflow: 'hidden',
-          textOverflow: 'ellipsis',
-          whiteSpace: 'nowrap',
-          fontWeight: 600,
-        }}
-      >
-        {visit.title || visit.canonical_url}
-      </div>
-      <div
-        style={{
-          fontSize: 10.5,
-          color: tokens.textDim,
-          overflow: 'hidden',
-          textOverflow: 'ellipsis',
-          whiteSpace: 'nowrap',
-        }}
-      >
-        {visit.domain}
-      </div>
-    </button>
-  )
-}
-
-function ListRow({
-  visit,
-  thumb,
-  onClick,
-}: {
-  visit: ApiVisit
-  thumb: string
-  onClick: () => void
-}) {
-  return (
-    <button
-      onClick={onClick}
-      title={visit.canonical_url}
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        gap: 12,
-        padding: '6px 10px',
-        background: tokens.surface,
-        border: `1px solid ${tokens.border}`,
-        borderRadius: 6,
-        cursor: 'pointer',
-        textAlign: 'left',
-        overflow: 'hidden',
-      }}
-      onMouseEnter={(e) => {
-        e.currentTarget.style.borderColor = tokens.accent
-      }}
-      onMouseLeave={(e) => {
-        e.currentTarget.style.borderColor = tokens.border
-      }}
-    >
-      <img
-        src={thumb}
-        alt=""
-        style={{
-          width: 72,
-          height: 44,
-          objectFit: 'cover',
-          borderRadius: 3,
-          background: tokens.surfaceMuted,
-          flexShrink: 0,
-        }}
-        onError={(e) => {
-          ;(e.currentTarget as HTMLImageElement).style.visibility = 'hidden'
-        }}
-      />
-      <div style={{ flex: 1, overflow: 'hidden' }}>
+        >
+          <img
+            src={thumb}
+            alt=""
+            style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+            onError={(e) => {
+              ;(e.currentTarget as HTMLImageElement).style.display = 'none'
+            }}
+          />
+        </div>
         <div
           style={{
             fontSize: 12,
@@ -365,9 +376,191 @@ function ListRow({
           }}
         >
           {visit.domain}
+          {queued && <span style={{ color: tokens.accent, marginLeft: 6 }}>· queued</span>}
         </div>
+      </button>
+      {queued && onDequeue && (
+        <button
+          onClick={(e) => {
+            e.stopPropagation()
+            onDequeue()
+          }}
+          title="Remove from queue"
+          style={{
+            position: 'absolute',
+            top: 4,
+            right: 4,
+            width: 22,
+            height: 22,
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            background: 'rgba(0,0,0,0.45)',
+            border: `1px solid ${tokens.border}`,
+            borderRadius: 999,
+            color: tokens.textMuted,
+            cursor: 'pointer',
+            fontSize: 12,
+            padding: 0,
+          }}
+        >
+          ×
+        </button>
+      )}
+    </div>
+  )
+}
+
+function ListRow({
+  visit,
+  thumb,
+  onClick,
+  queued,
+  onDequeue,
+}: {
+  visit: Pick<ApiVisit, 'id' | 'page_id' | 'canonical_url' | 'domain' | 'title'>
+  thumb: string
+  onClick: () => void
+  queued?: boolean
+  onDequeue?: () => void
+}) {
+  return (
+    <div
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: 12,
+        padding: '6px 10px',
+        background: tokens.surface,
+        border: queued ? `1px dashed ${tokens.border}` : `1px solid ${tokens.border}`,
+        borderRadius: 6,
+        overflow: 'hidden',
+      }}
+      onMouseEnter={(e) => {
+        e.currentTarget.style.borderColor = tokens.accent
+      }}
+      onMouseLeave={(e) => {
+        e.currentTarget.style.borderColor = tokens.border
+      }}
+    >
+      <button
+        onClick={onClick}
+        title={queued ? `Promote — ${visit.canonical_url}` : visit.canonical_url}
+        style={{
+          flex: 1,
+          display: 'flex',
+          alignItems: 'center',
+          gap: 12,
+          background: 'transparent',
+          border: 'none',
+          padding: 0,
+          cursor: 'pointer',
+          textAlign: 'left',
+          color: 'inherit',
+          font: 'inherit',
+          overflow: 'hidden',
+        }}
+      >
+        <img
+          src={thumb}
+          alt=""
+          style={{
+            width: 72,
+            height: 44,
+            objectFit: 'cover',
+            borderRadius: 3,
+            background: tokens.surfaceMuted,
+            flexShrink: 0,
+            opacity: queued ? 0.55 : 1,
+          }}
+          onError={(e) => {
+            ;(e.currentTarget as HTMLImageElement).style.visibility = 'hidden'
+          }}
+        />
+        <div style={{ flex: 1, overflow: 'hidden' }}>
+          <div
+            style={{
+              fontSize: 12,
+              color: tokens.text,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+              fontWeight: 600,
+            }}
+          >
+            {visit.title || visit.canonical_url}
+          </div>
+          <div
+            style={{
+              fontSize: 10.5,
+              color: tokens.textDim,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {visit.domain}
+            {queued && <span style={{ color: tokens.accent, marginLeft: 6 }}>· queued</span>}
+          </div>
+        </div>
+      </button>
+      {queued && onDequeue && (
+        <button
+          onClick={(e) => {
+            e.stopPropagation()
+            onDequeue()
+          }}
+          title="Remove from queue"
+          style={{
+            width: 22,
+            height: 22,
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            background: 'transparent',
+            border: `1px solid ${tokens.border}`,
+            borderRadius: 999,
+            color: tokens.textMuted,
+            cursor: 'pointer',
+            fontSize: 12,
+            padding: 0,
+            flexShrink: 0,
+          }}
+        >
+          ×
+        </button>
+      )}
+    </div>
+  )
+}
+
+function Section({
+  title,
+  count,
+  dimmed,
+  children,
+}: {
+  title: string
+  count: number
+  dimmed?: boolean
+  children: React.ReactNode
+}) {
+  return (
+    <div style={{ marginBottom: 18 }}>
+      <div
+        style={{
+          fontSize: 10.5,
+          textTransform: 'uppercase',
+          letterSpacing: 0.6,
+          color: dimmed ? tokens.textDim : tokens.textMuted,
+          marginBottom: 8,
+          fontWeight: 600,
+        }}
+      >
+        {title} <span style={{ color: tokens.textDim, fontWeight: 400 }}>· {count}</span>
       </div>
-    </button>
+      {children}
+    </div>
   )
 }
 

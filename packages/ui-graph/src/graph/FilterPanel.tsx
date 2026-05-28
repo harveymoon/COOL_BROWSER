@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { resolveTimeRange, timeCutoff } from './filters'
+import { DEFAULT_CLUSTERS, resolveTimeRange, timeCutoff } from './filters'
 import type { GraphFilters, NodeScale, TimeWindow } from './filters'
 
 interface Props {
@@ -63,6 +63,7 @@ function activeFilterCount(f: GraphFilters, heatmapOn: boolean): number {
   // Default is ON; only count toward "active filters" when the user has
   // explicitly hidden queued visits so the badge reminds them.
   if (!f.showQueued) n++
+  if (!f.showEdges) n++
   return n
 }
 
@@ -148,8 +149,10 @@ export function FilterPanel({
                 search: '',
                 nodeScale: filters.nodeScale,
                 showQueued: true,
+                showEdges: true,
                 customSinceMs: 0,
                 customUntilMs: 0,
+                clusters: DEFAULT_CLUSTERS,
               })
               onHeatmapChange(false)
             }}
@@ -266,6 +269,13 @@ export function FilterPanel({
             title="Hollow nodes for links you queued for later but haven't opened"
           >
             ◯ Queued
+          </Chip>
+          <Chip
+            active={filters.showEdges}
+            onClick={() => onChange({ ...filters, showEdges: !filters.showEdges })}
+            title="Show navigation / spawn / search edges. Off frees nodes from link springs so domain / tag / topic centroid pulls organize the layout."
+          >
+            ── Edges
           </Chip>
         </div>
 

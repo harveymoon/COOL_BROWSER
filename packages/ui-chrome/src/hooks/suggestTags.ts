@@ -210,6 +210,65 @@ const STOPWORDS = new Set<string>([
   'publish',
   'refresh',
   'reload',
+  // YouTube / video-site chrome noise — scraped_text often pulls these
+  // from sidebars, player UI, watch-history rails. They drown out the
+  // actually-meaningful page words.
+  'video',
+  'videos',
+  'watch',
+  'watching',
+  'watched',
+  'view',
+  'views',
+  'viewer',
+  'viewers',
+  'play',
+  'plays',
+  'played',
+  'playing',
+  'paused',
+  'mute',
+  'muted',
+  'autoplay',
+  'loop',
+  'loaded',
+  'channel',
+  'channels',
+  'subscribe',
+  'subscribed',
+  'subscriber',
+  'subscribers',
+  'mix',
+  'playlist',
+  'playlists',
+  'shorts',
+  'short',
+  'live',
+  'stream',
+  'streaming',
+  'ago',
+  'agoliveplaylist',
+  'month',
+  'months',
+  'week',
+  'weeks',
+  'hour',
+  'hours',
+  'minute',
+  'minutes',
+  'second',
+  'seconds',
+  'share',
+  'shared',
+  'save',
+  'saved',
+  'download',
+  'upload',
+  'uploaded',
+  'recommended',
+  'trending',
+  'popular',
+  'latest',
 ])
 
 export interface Suggestion {
@@ -220,19 +279,44 @@ export interface Suggestion {
 export function suggestTags(
   text: string | null | undefined,
   existing: ReadonlySet<string>,
-  options: { limit?: number; minCount?: number } = {},
+  options: {
+    limit?: number
+    minCount?: number
+    /** Page title — words here are weighted heavier than scraped body
+     * text. Crucial for sites whose body is dominated by chrome UI
+     * (YouTube sidebars, news rails) and whose title carries the
+     * page's actual topic. */
+    title?: string | null
+    /** Multiplier applied to title tokens (default 5×). A minCount of
+     * 2 against body text becomes 1 mention of a title word, which
+     * matches the user's mental model: "if the title says it, it counts". */
+    titleWeight?: number
+  } = {},
 ): Suggestion[] {
-  if (!text) return []
+  if (!text && !options.title) return []
   const limit = options.limit ?? 6
   const minCount = options.minCount ?? 2
+  const titleWeight = options.titleWeight ?? 5
   const counts = new Map<string, number>()
-  const tokens = text.toLowerCase().match(/[a-z][a-z0-9'-]{2,}/g) ?? []
-  for (const t of tokens) {
+  const titleTokens = options.title
+    ? (options.title.toLowerCase().match(/[a-z][a-z0-9'-]{2,}/g) ?? [])
+    : []
+  const bodyTokens = text ? (text.toLowerCase().match(/[a-z][a-z0-9'-]{2,}/g) ?? []) : []
+  const accept = (w: string) => {
+    if (w.length < 3) return false
+    if (STOPWORDS.has(w)) return false
+    if (existing.has(w)) return false
+    if (/^\d+$/.test(w)) return false
+    return true
+  }
+  for (const t of titleTokens) {
     const w = t.replace(/^[-']+|[-']+$/g, '')
-    if (w.length < 3) continue
-    if (STOPWORDS.has(w)) continue
-    if (existing.has(w)) continue
-    if (/^\d+$/.test(w)) continue
+    if (!accept(w)) continue
+    counts.set(w, (counts.get(w) ?? 0) + titleWeight)
+  }
+  for (const t of bodyTokens) {
+    const w = t.replace(/^[-']+|[-']+$/g, '')
+    if (!accept(w)) continue
     counts.set(w, (counts.get(w) ?? 0) + 1)
   }
   return Array.from(counts.entries())

@@ -94,7 +94,14 @@ import { injectBrowserAction } from 'electron-chrome-extensions/browser-action'
       if (href.startsWith('#') || href.startsWith(location.href + '#')) return
       e.preventDefault()
       e.stopImmediatePropagation()
-      ipcRenderer.send('cool:queue-link', { url: href })
+      // Capture the anchor's visible text as a hint title — useful for
+      // YouTube / SPA links where the page hasn't loaded yet and the
+      // queue would otherwise show only the URL. textContent gets
+      // trimmed and capped; if empty (image-only links), fall through
+      // and the main process will keep title=null.
+      const rawText = (a.textContent || '').replace(/\s+/g, ' ').trim()
+      const text = rawText.slice(0, 200) || null
+      ipcRenderer.send('cool:queue-link', { url: href, text })
     },
     true,
   )
@@ -192,6 +199,65 @@ if (
     onToggle: (cb) => {
       toggleFindListeners.add(cb)
       return () => toggleFindListeners.delete(cb)
+    },
+  })
+
+  // Command palette bridge — Ctrl+Shift+P intercepted in main, fired
+  // here as `cool:toggle-command-palette`. Tiny surface, no actions
+  // (those live entirely in the chrome side).
+  const toggleCommandPaletteListeners = new Set()
+  ipcRenderer.on('cool:toggle-command-palette', () => {
+    for (const cb of toggleCommandPaletteListeners) {
+      try {
+        cb()
+      } catch (_e) {
+        /* ignore */
+      }
+    }
+  })
+  contextBridge.exposeInMainWorld('coolCommandPalette', {
+    onToggle: (cb) => {
+      toggleCommandPaletteListeners.add(cb)
+      return () => toggleCommandPaletteListeners.delete(cb)
+    },
+  })
+
+  // Downloads pane bridge. The DownloadManager in main owns the canonical
+  // state; we listen for change pushes and re-fetch the full list on each
+  // (the list is tiny — recent + active only, no historical archive).
+  const toggleDownloadsListeners = new Set()
+  const downloadsUpdateListeners = new Set()
+  ipcRenderer.on('cool:toggle-downloads', () => {
+    for (const cb of toggleDownloadsListeners) {
+      try {
+        cb()
+      } catch (_e) {
+        /* ignore */
+      }
+    }
+  })
+  ipcRenderer.on('cool:downloads-update', () => {
+    for (const cb of downloadsUpdateListeners) {
+      try {
+        cb()
+      } catch (_e) {
+        /* ignore */
+      }
+    }
+  })
+  contextBridge.exposeInMainWorld('coolDownloads', {
+    list: () => ipcRenderer.invoke('cool:downloads-list'),
+    cancel: (id) => ipcRenderer.send('cool:downloads-cancel', { id }),
+    open: (id) => ipcRenderer.send('cool:downloads-open', { id }),
+    showInFolder: (id) => ipcRenderer.send('cool:downloads-show', { id }),
+    clearCompleted: () => ipcRenderer.send('cool:downloads-clear'),
+    onToggle: (cb) => {
+      toggleDownloadsListeners.add(cb)
+      return () => toggleDownloadsListeners.delete(cb)
+    },
+    onUpdate: (cb) => {
+      downloadsUpdateListeners.add(cb)
+      return () => downloadsUpdateListeners.delete(cb)
     },
   })
 }

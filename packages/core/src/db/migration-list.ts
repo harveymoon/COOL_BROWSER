@@ -145,8 +145,44 @@ CREATE INDEX idx_visits_queued ON visits(is_queued) WHERE is_queued = 1 AND dele
 UPDATE kv SET value = '3' WHERE key = 'schema_version';
 `
 
+// Semantic layer: per-page sentence-transformer embeddings + k-means
+// clustering into topics. All entirely opt-in; tables are empty until the
+// user enables semantic indexing in Settings. `model` column on embeddings
+// lets us detect a model swap (currently `Xenova/all-MiniLM-L6-v2`, 384d)
+// and trigger a clean rebuild. Topics are derived data, kept in their own
+// tables so they never collide with the user-owned `tags` namespace.
+const m0004 = `
+CREATE TABLE page_embeddings (
+  page_id     TEXT PRIMARY KEY REFERENCES pages(id),
+  model       TEXT NOT NULL,
+  dim         INTEGER NOT NULL,
+  vector      BLOB NOT NULL,
+  indexed_at  INTEGER NOT NULL
+);
+
+CREATE TABLE topics (
+  id          TEXT PRIMARY KEY,
+  label       TEXT,
+  centroid    BLOB NOT NULL,
+  page_count  INTEGER NOT NULL DEFAULT 0,
+  updated_at  INTEGER NOT NULL,
+  deleted_at  INTEGER
+);
+
+CREATE TABLE page_topics (
+  page_id     TEXT PRIMARY KEY REFERENCES pages(id),
+  topic_id    TEXT NOT NULL REFERENCES topics(id),
+  score       REAL NOT NULL,
+  updated_at  INTEGER NOT NULL
+);
+CREATE INDEX idx_page_topics_topic ON page_topics(topic_id);
+
+UPDATE kv SET value = '4' WHERE key = 'schema_version';
+`
+
 export const MIGRATIONS: ReadonlyArray<Migration> = [
   { name: '0001_initial', sql: m0001 },
   { name: '0002_userscripts', sql: m0002 },
   { name: '0003_queued_visits', sql: m0003 },
+  { name: '0004_semantics', sql: m0004 },
 ]
