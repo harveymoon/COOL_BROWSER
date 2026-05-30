@@ -134,7 +134,7 @@ export function DownloadsSection({ api }: Props) {
             onChange={toggleSkip}
             disabled={skipDisabled}
           />
-          <span style={{ fontSize: 13, color: '#d8d8e6', fontWeight: 600 }}>
+          <span style={{ fontSize: 13, color: 'var(--cool-text, #d8d8e6)', fontWeight: 600 }}>
             Skip the save-as dialog
           </span>
         </label>
@@ -154,7 +154,14 @@ function Row({ children }: { children: React.ReactNode }) {
 
 function Muted({ children }: { children: React.ReactNode }) {
   return (
-    <div style={{ color: '#7a7a99', fontSize: 11.5, marginTop: 6, lineHeight: 1.4 }}>
+    <div
+      style={{
+        color: 'var(--cool-text-dim, #7a7a99)',
+        fontSize: 11.5,
+        marginTop: 6,
+        lineHeight: 1.4,
+      }}
+    >
       {children}
     </div>
   )
@@ -163,7 +170,7 @@ function Muted({ children }: { children: React.ReactNode }) {
 const mutedLabel: React.CSSProperties = {
   fontSize: 10,
   fontWeight: 600,
-  color: '#7a7a99',
+  color: 'var(--cool-text-dim, #7a7a99)',
   textTransform: 'uppercase',
   letterSpacing: 0.5,
   display: 'block',
@@ -178,7 +185,7 @@ const codeStyle: React.CSSProperties = {
   borderRadius: 4,
   fontFamily: 'Consolas, "Courier New", monospace',
   fontSize: 11.5,
-  color: '#d8d8e6',
+  color: 'var(--cool-text, #d8d8e6)',
 }
 
 const smallBtn: React.CSSProperties = {
@@ -186,7 +193,7 @@ const smallBtn: React.CSSProperties = {
   background: 'transparent',
   border: '1px solid var(--cool-border-strong, #2c2c52)',
   borderRadius: 4,
-  color: '#a0a0c0',
+  color: 'var(--cool-text-muted, #a0a0c0)',
   fontSize: 11,
   cursor: 'pointer',
 }

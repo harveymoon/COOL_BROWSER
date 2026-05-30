@@ -3,7 +3,13 @@ export type { OpenOptions } from './db'
 export { runMigrations } from './db/migrations'
 export { maybeRecanonicalize, CANONICALIZATION_VERSION } from './db/recanonicalize'
 export { ExclusionSet, DEFAULT_EXCLUSION_SEEDS } from './db/exclusions'
-export { canonicalize, isTrackable } from './visits/canonical'
+export {
+  canonicalize,
+  isTrackable,
+  setUserCollapseHosts,
+  getActiveCollapseHosts,
+  BUILTIN_COLLAPSE_HOSTS,
+} from './visits/canonical'
 export type { Canonical } from './visits/canonical'
 export { VisitRepo } from './visits/repo'
 export type { UpsertPageInput, OpenVisitInput, UpsertPageResult } from './visits/repo'

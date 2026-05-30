@@ -59,7 +59,7 @@ export function UserscriptEditor({ initial, onSave, external }: Props) {
           '&': {
             height: '100%',
             background: 'var(--cool-bg, #0d0d14)',
-            color: '#d8d8e6',
+            color: 'var(--cool-text, #d8d8e6)',
             fontSize: '12.5px',
             fontFamily: 'Consolas, "Courier New", monospace',
           },
@@ -67,7 +67,7 @@ export function UserscriptEditor({ initial, onSave, external }: Props) {
           '.cm-gutters': {
             background: 'var(--cool-surface-muted, #0f0f1a)',
             border: 'none',
-            color: '#7a7a99',
+            color: 'var(--cool-text-dim, #7a7a99)',
           },
           '.cm-activeLine': { backgroundColor: 'var(--cool-hover, #1c1c33)' },
           '.cm-activeLineGutter': { backgroundColor: 'var(--cool-hover, #1c1c33)' },

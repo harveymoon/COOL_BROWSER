@@ -171,7 +171,7 @@ export function NodeInspector({ api, pageId, onClose, onChange, availableTags = 
         background: 'var(--cool-surface-muted, #0f0f1a)',
         borderLeft: '1px solid var(--cool-border, #20203a)',
         boxShadow: '-10px 0 30px rgba(0,0,0,0.45)',
-        color: '#d8d8e6',
+        color: 'var(--cool-text, #d8d8e6)',
         fontSize: 12,
         display: 'flex',
         flexDirection: 'column',
@@ -191,7 +191,14 @@ export function NodeInspector({ api, pageId, onClose, onChange, availableTags = 
           top: 0,
         }}
       >
-        <span style={{ fontWeight: 600, fontSize: 11, color: '#a0a0c0', flex: 1 }}>
+        <span
+          style={{
+            fontWeight: 600,
+            fontSize: 11,
+            color: 'var(--cool-text-muted, #a0a0c0)',
+            flex: 1,
+          }}
+        >
           Visit details
         </span>
         <button
@@ -200,7 +207,7 @@ export function NodeInspector({ api, pageId, onClose, onChange, availableTags = 
           style={{
             background: 'transparent',
             border: 'none',
-            color: '#a0a0c0',
+            color: 'var(--cool-text-muted, #a0a0c0)',
             cursor: 'pointer',
             fontSize: 16,
             lineHeight: 1,
@@ -212,7 +219,7 @@ export function NodeInspector({ api, pageId, onClose, onChange, availableTags = 
       </header>
 
       {loading && !detail ? (
-        <div style={{ padding: 14, color: '#7a7a99' }}>Loading…</div>
+        <div style={{ padding: 14, color: 'var(--cool-text-dim, #7a7a99)' }}>Loading…</div>
       ) : !detail ? (
         <div style={{ padding: 14, color: '#ff7c8a' }}>Couldn't load this page.</div>
       ) : (
@@ -231,7 +238,7 @@ export function NodeInspector({ api, pageId, onClose, onChange, availableTags = 
               style={{
                 display: 'block',
                 fontSize: 11,
-                color: '#a0a0c0',
+                color: 'var(--cool-text-muted, #a0a0c0)',
                 marginTop: 4,
                 wordBreak: 'break-all',
               }}
@@ -242,7 +249,7 @@ export function NodeInspector({ api, pageId, onClose, onChange, availableTags = 
               <p
                 style={{
                   fontSize: 12,
-                  color: '#a0a0c0',
+                  color: 'var(--cool-text-muted, #a0a0c0)',
                   margin: '8px 0 0',
                   lineHeight: 1.4,
                 }}
@@ -297,7 +304,7 @@ export function NodeInspector({ api, pageId, onClose, onChange, availableTags = 
                     <div
                       style={{
                         fontSize: 11.5,
-                        color: '#d8d8e6',
+                        color: 'var(--cool-text, #d8d8e6)',
                         overflow: 'hidden',
                         textOverflow: 'ellipsis',
                         whiteSpace: 'nowrap',
@@ -311,7 +318,7 @@ export function NodeInspector({ api, pageId, onClose, onChange, availableTags = 
                         alignItems: 'center',
                         gap: 6,
                         fontSize: 10,
-                        color: '#7a7a99',
+                        color: 'var(--cool-text-dim, #7a7a99)',
                       }}
                     >
                       <span
@@ -345,7 +352,9 @@ export function NodeInspector({ api, pageId, onClose, onChange, availableTags = 
           <section>
             <SectionLabel>Tags</SectionLabel>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
-              {detail.tags.length === 0 && <span style={{ color: '#7a7a99' }}>None yet</span>}
+              {detail.tags.length === 0 && (
+                <span style={{ color: 'var(--cool-text-dim, #7a7a99)' }}>None yet</span>
+              )}
               {detail.tags.map((t: ApiTag) => (
                 <TagChip key={t.id} name={t.name} onRemove={() => removeTag(t.name)} />
               ))}
@@ -410,7 +419,7 @@ export function NodeInspector({ api, pageId, onClose, onChange, availableTags = 
                         padding: '5px 10px',
                         background:
                           i === highlightIdx ? 'var(--cool-active, #26264d)' : 'transparent',
-                        color: i === highlightIdx ? '#fff' : '#d8d8e6',
+                        color: i === highlightIdx ? '#fff' : 'var(--cool-text, #d8d8e6)',
                         border: 'none',
                         cursor: 'pointer',
                         fontSize: 12,
@@ -427,7 +436,7 @@ export function NodeInspector({ api, pageId, onClose, onChange, availableTags = 
                 <div
                   style={{
                     fontSize: 10,
-                    color: '#7a7a99',
+                    color: 'var(--cool-text-dim, #7a7a99)',
                     textTransform: 'uppercase',
                     letterSpacing: 0.5,
                     marginBottom: 4,
@@ -449,18 +458,18 @@ export function NodeInspector({ api, pageId, onClose, onChange, availableTags = 
                         background: 'transparent',
                         border: '1px dashed var(--cool-border-strong, #2c2c52)',
                         borderRadius: 999,
-                        color: '#a0a0c0',
+                        color: 'var(--cool-text-muted, #a0a0c0)',
                         fontSize: 11,
                         cursor: 'pointer',
                       }}
                       onMouseEnter={(e) => {
                         e.currentTarget.style.background = 'var(--cool-hover, #1c1c33)'
-                        e.currentTarget.style.color = '#d8d8e6'
+                        e.currentTarget.style.color = 'var(--cool-text, #d8d8e6)'
                         e.currentTarget.style.borderColor = 'var(--cool-accent, #7c7cff)'
                       }}
                       onMouseLeave={(e) => {
                         e.currentTarget.style.background = 'transparent'
-                        e.currentTarget.style.color = '#a0a0c0'
+                        e.currentTarget.style.color = 'var(--cool-text-muted, #a0a0c0)'
                         e.currentTarget.style.borderColor = 'var(--cool-border-strong, #2c2c52)'
                       }}
                     >
@@ -468,7 +477,9 @@ export function NodeInspector({ api, pageId, onClose, onChange, availableTags = 
                         ＋
                       </span>
                       {s.word}
-                      <span style={{ color: '#5a5a8a', fontSize: 9 }}>{s.count}</span>
+                      <span style={{ color: 'var(--cool-text-faint, #5a5a8a)', fontSize: 9 }}>
+                        {s.count}
+                      </span>
                     </button>
                   ))}
                 </div>
@@ -490,7 +501,7 @@ export function NodeInspector({ api, pageId, onClose, onChange, availableTags = 
                       background: 'var(--cool-surface, #141422)',
                       borderRadius: 4,
                       fontSize: 11,
-                      color: '#a0a0c0',
+                      color: 'var(--cool-text-muted, #a0a0c0)',
                     }}
                   >
                     <span>{new Date(v.opened_at).toLocaleString()}</span>
@@ -528,7 +539,7 @@ function Thumbnail({ api, pageId }: { api: ApiClient; pageId: string }) {
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          color: '#5a5a8a',
+          color: 'var(--cool-text-faint, #5a5a8a)',
           fontSize: 11,
         }}
       >
@@ -577,11 +588,16 @@ function Stat({ label, value }: { label: string; value: string }) {
   return (
     <div>
       <div
-        style={{ fontSize: 10, color: '#7a7a99', textTransform: 'uppercase', letterSpacing: 0.5 }}
+        style={{
+          fontSize: 10,
+          color: 'var(--cool-text-dim, #7a7a99)',
+          textTransform: 'uppercase',
+          letterSpacing: 0.5,
+        }}
       >
         {label}
       </div>
-      <div style={{ fontSize: 13, color: '#d8d8e6', marginTop: 2 }}>{value}</div>
+      <div style={{ fontSize: 13, color: 'var(--cool-text, #d8d8e6)', marginTop: 2 }}>{value}</div>
     </div>
   )
 }
@@ -592,7 +608,7 @@ function SectionLabel({ children }: { children: React.ReactNode }) {
       style={{
         fontSize: 10,
         fontWeight: 600,
-        color: '#7a7a99',
+        color: 'var(--cool-text-dim, #7a7a99)',
         textTransform: 'uppercase',
         letterSpacing: 0.6,
       }}
@@ -622,7 +638,7 @@ function TagChip({ name, onRemove }: { name: string; onRemove: () => void }) {
         style={{
           background: 'transparent',
           border: 'none',
-          color: '#a0a0c0',
+          color: 'var(--cool-text-muted, #a0a0c0)',
           cursor: 'pointer',
           fontSize: 12,
           width: 16,
@@ -658,7 +674,7 @@ const primaryBtnGold: React.CSSProperties = {
 const secondaryBtn: React.CSSProperties = {
   padding: '6px 10px',
   background: 'var(--cool-active, #26264d)',
-  color: '#d8d8e6',
+  color: 'var(--cool-text, #d8d8e6)',
   border: '1px solid var(--cool-border-strong, #2c2c52)',
   borderRadius: 6,
   fontSize: 12,
@@ -669,7 +685,7 @@ const inputStyle: React.CSSProperties = {
   flex: 1,
   padding: '6px 8px',
   background: 'var(--cool-bg, #0d0d14)',
-  color: '#d8d8e6',
+  color: 'var(--cool-text, #d8d8e6)',
   border: '1px solid var(--cool-border-strong, #2c2c52)',
   borderRadius: 6,
   fontSize: 12,

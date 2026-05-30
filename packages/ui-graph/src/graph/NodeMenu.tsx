@@ -52,7 +52,7 @@ export function NodeMenu({ x, y, title, url, items, onClose }: NodeMenuProps) {
         boxShadow: '0 12px 36px rgba(0, 0, 0, 0.6)',
         padding: 6,
         fontSize: 12,
-        color: '#d8d8e6',
+        color: 'var(--cool-text, #d8d8e6)',
       }}
       onContextMenu={(e) => e.preventDefault()}
     >
@@ -75,7 +75,7 @@ export function NodeMenu({ x, y, title, url, items, onClose }: NodeMenuProps) {
         </div>
         <div
           style={{
-            color: '#7a7a99',
+            color: 'var(--cool-text-dim, #7a7a99)',
             fontSize: 10.5,
             overflow: 'hidden',
             textOverflow: 'ellipsis',
@@ -101,7 +101,7 @@ export function NodeMenu({ x, y, title, url, items, onClose }: NodeMenuProps) {
             borderRadius: 4,
             background: 'transparent',
             border: 'none',
-            color: item.danger ? '#ff7c8a' : '#d8d8e6',
+            color: item.danger ? '#ff7c8a' : 'var(--cool-text, #d8d8e6)',
             cursor: 'pointer',
             fontSize: 12,
           }}

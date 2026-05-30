@@ -11,8 +11,11 @@ import { canonicalize } from '../visits/canonical'
  * History:
  *   1 — initial (utm/gclid stripped, hash dropped, params sorted)
  *   2 — adds steam `snr`, normalizes trailing slash on non-root paths
+ *   3 — per-host tracking params: ra.co `p` (referrer source marker)
+ *   4 — whole-host collapse for SPAs: calendar.google.com → origin only
+ *   5 — adds accounts.google.com to collapse list (OAuth flow noise)
  */
-export const CANONICALIZATION_VERSION = 2
+export const CANONICALIZATION_VERSION = 5
 
 interface PageMin {
   id: string
@@ -101,6 +104,20 @@ export function maybeRecanonicalize(db: Database): {
 
       // Move thumbnails.
       db.prepare('UPDATE thumbnails SET page_id = ? WHERE page_id = ?').run(target, source)
+
+      // Move semantic data. page_embeddings + page_topics PK on page_id, so
+      // we can only adopt the source row when the target doesn't already
+      // have one; otherwise drop the loser's. Either way the source's
+      // vector is at least as stale as the target's (target is the row we
+      // kept), so picking target's row when both exist is safe.
+      db.prepare(
+        'INSERT OR IGNORE INTO page_embeddings (page_id, model, dim, vector, indexed_at) SELECT ?, model, dim, vector, indexed_at FROM page_embeddings WHERE page_id = ?',
+      ).run(target, source)
+      db.prepare('DELETE FROM page_embeddings WHERE page_id = ?').run(source)
+      db.prepare(
+        'INSERT OR IGNORE INTO page_topics (page_id, topic_id, score, updated_at) SELECT ?, topic_id, score, updated_at FROM page_topics WHERE page_id = ?',
+      ).run(target, source)
+      db.prepare('DELETE FROM page_topics WHERE page_id = ?').run(source)
 
       // Roll up stats.
       db.prepare(

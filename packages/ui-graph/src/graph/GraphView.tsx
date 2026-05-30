@@ -27,7 +27,9 @@ import {
   applyFilters,
   computeNodeSize,
   parseTagNames,
+  loadFiltersFromStorage,
   resolveTimeRange,
+  saveFiltersToStorage,
   topDomains,
   topTags,
   type GraphFilters,
@@ -84,7 +86,22 @@ export function GraphView({ lens, api, overlay = false }: Props) {
   const [sessionCount, setSessionCount] = useState(0)
   const [reloadTick, setReloadTick] = useState(0)
   const [inspectingPageId, setInspectingPageId] = useState<string | null>(null)
-  const [filters, setFilters] = useState<GraphFilters>(EMPTY_FILTERS)
+  // Lazy init from localStorage so the user's last-session filters +
+  // cluster settings are restored on app launch. `search` is never
+  // restored (transient URL-bar query). EMPTY_FILTERS is the fallback
+  // when localStorage is empty / unparseable / disabled. Overlay mode
+  // (URL-bar driven graph) starts clean so the URL bar's search box
+  // doesn't inherit a stale filter from the persistent graph view.
+  const [filters, setFilters] = useState<GraphFilters>(() =>
+    overlay ? EMPTY_FILTERS : loadFiltersFromStorage(),
+  )
+  // Persist on change (skipping overlay mode — see above). Sets in the
+  // filters get serialized to arrays inside saveFiltersToStorage; the
+  // reverse happens in loadFiltersFromStorage.
+  useEffect(() => {
+    if (overlay) return
+    saveFiltersToStorage(filters)
+  }, [filters, overlay])
   const [availableDomains, setAvailableDomains] = useState<string[]>([])
   const [availableTags, setAvailableTags] = useState<string[]>([])
   // Visits actually returned by the API for the current time window — shown
@@ -329,7 +346,7 @@ export function GraphView({ lens, api, overlay = false }: Props) {
         const sAttrs = graph.getNodeAttributes(graph.source(edge))
         const tAttrs = graph.getNodeAttributes(graph.target(edge))
         if (nodeMatches(sAttrs, q) && nodeMatches(tAttrs, q)) return attrs
-        return { ...attrs, color: '#1f1f2e', size: 0.4 }
+        return { ...attrs, color: '#1f1f2e', size: 1.2 }
       },
     })
     sigmaRef.current = sigma
@@ -425,11 +442,18 @@ export function GraphView({ lens, api, overlay = false }: Props) {
         } else if (attrs.isQueued) {
           queued.push({ id, cx: x, cy: y, r: rendered + 1.5 })
         }
-        // Starred can compose with any of the above; the yellow
-        // outline sits at the same radius regardless so it stays
-        // visible without competing with the active glow.
-        if (attrs.isStarred && !attrs.isQueued) {
-          starredR.push({ id, cx: x, cy: y, r: rendered + 2 })
+        // Starred composes with any of the above. Drawn at radius+3
+        // so it sits clearly OUTSIDE the node fill instead of looking
+        // like an edge of it. Even queued favorites get the ring —
+        // the user explicitly marked them, that signal should always
+        // be visible. Consult the React-state starred set in addition
+        // to attrs.isStarred so optimistic toggles light up the ring
+        // immediately instead of waiting for the next visits refetch
+        // to re-stamp the graph attribute.
+        const pageId = (attrs.pageId as string | undefined) ?? ''
+        const isStarred = attrs.isStarred || (pageId && starredRef.current.has(pageId))
+        if (isStarred) {
+          starredR.push({ id, cx: x, cy: y, r: rendered + 3 })
         }
       })
       setActiveRings(rings)
@@ -983,6 +1007,12 @@ export function GraphView({ lens, api, overlay = false }: Props) {
           primaryTag,
           topicId,
           pageId: v.page_id,
+          // Raw engagement stats kept on the node so list-mode can rank
+          // by combined visit + dwell instead of relying on the size
+          // attribute (which only reflects whichever scale axis the user
+          // happened to pick — count vs duration vs recency).
+          visitCount: v.visit_count ?? 0,
+          dwellMs: v.total_dwell_ms ?? 0,
           // Active/starred override the user-chosen scale so they remain
           // visually privileged. Quiet pages also use the fixed tiny dot.
           // Everything else is driven by filters.nodeScale.
@@ -1094,21 +1124,20 @@ export function GraphView({ lens, api, overlay = false }: Props) {
           // d3sim.ts via the `domain` node attribute).
           const sameDomain = parent.domain === v.domain
           let edgeColor = '#6868a0'
-          let edgeSize = 1.2
+          let edgeSize = 3
           if (kind === 'spawn') {
             edgeColor = '#9d7cff'
-            edgeSize = 2
+            edgeSize = 4
           } else if (kind === 'search') {
             edgeColor = '#ffb46e'
-            edgeSize = 2
+            edgeSize = 4
           }
           // Edges that traversed ≥1 hidden quiet visit get a dimmer,
-          // thinner render so they read as "indirect" — you can tell
-          // these two pages ARE connected without the visual weight
-          // of a primary nav edge.
+          // thinner render so they read as "indirect" — but still
+          // visible even when nodes are nearly touching.
           if (throughQuiet) {
             edgeColor = edgeColor + '88' // ~53% alpha
-            edgeSize = Math.max(0.5, edgeSize * 0.5)
+            edgeSize = Math.max(1.5, edgeSize * 0.6)
           }
           desiredEdges.set(edgeId, {
             source: parent.page_id,
@@ -1149,7 +1178,7 @@ export function GraphView({ lens, api, overlay = false }: Props) {
             target: b,
             attrs: {
               color: '#5dd5c8',
-              size: 0.6 + Math.min(0.6, (se.score - 0.5) * 2),
+              size: 1.5 + Math.min(1.5, (se.score - 0.5) * 4),
               kind: 'semantic',
               type: 'line',
               isSemantic: true,
@@ -1179,7 +1208,7 @@ export function GraphView({ lens, api, overlay = false }: Props) {
               desiredEdges.set(edgeId, {
                 source: a,
                 target: b,
-                attrs: { color, size: 0.8, kind: 'tag', type: 'line' },
+                attrs: { color, size: 2, kind: 'tag', type: 'line' },
               })
             }
           }
@@ -1296,6 +1325,22 @@ export function GraphView({ lens, api, overlay = false }: Props) {
       if (!isStaticLens) {
         const isStructural = structuralChange || edgesAdded > 0 || edgesRemoved > 0
         simRef.current?.sync({ structural: isStructural })
+        // Filter-smush: when the active filter set narrows the visible
+        // node count well below the loaded total, pull the survivors
+        // toward origin so they compress into a tight cluster instead
+        // of holding the wide centroid-wheel positions they'd take
+        // with no neighbors. Skipped in bunch (already centre-pulled)
+        // and on static lenses (their layouts are deterministic).
+        if (!bunch) {
+          const loaded = Math.max(1, visitsRaw.length)
+          const visible = graph.order
+          const hiddenFraction = Math.max(0, 1 - visible / loaded)
+          // Quadratic ramp: barely-filtered (5–10% hidden) shouldn't
+          // disturb the natural layout. Heavy filtering (70%+ hidden)
+          // applies most of the available gravity.
+          const gravity = Math.pow(hiddenFraction, 2) * 0.18
+          simRef.current?.setFilterGravity(gravity)
+        }
       }
     }
     load().catch((err) => console.error('[ui-graph] load failed', err))
@@ -1547,60 +1592,132 @@ export function GraphView({ lens, api, overlay = false }: Props) {
     sigmaRef.current?.refresh()
   }, [filters.clusters.colorBy])
 
-  // List-mode column layout. When on, compute target Y per visible
-  // node (starred first, then by stable id order), write listY into
-  // graphology, then ask the sim to swap into list-mode forces. When
-  // off, clear listY and ask the sim to restore bunch forces.
+  // Starred set changed (user toggled a star): poke sigma so the
+  // afterRender → recomputeRings cycle fires and the gold ring
+  // appears / disappears immediately. Without this, the ring only
+  // updates on the next render that sigma decides to do (camera
+  // move, attr change), which can be never if the user toggles
+  // and then sits still.
+  useEffect(() => {
+    sigmaRef.current?.refresh()
+  }, [starred])
+
+  // List-mode grid layout. Nodes wrap into multiple columns when one
+  // column won't fit the viewport. Ordering tiers, top to bottom:
+  //   0) starred / favorites
+  //   1) high engagement (combined visit count + dwell)
+  //   2) other results
+  //   3) search-engine query landings (Google / DuckDuckGo) — buried
+  //      because they're transient artifacts of *finding* something,
+  //      not interesting destinations themselves.
+  // Camera is framed around the target grid bbox immediately so the
+  // user never has to press 'h' after switching to list view.
   useEffect(() => {
     if (!overlay) return
     const sim = simRef.current
     if (!sim) return
     if (bunchListMode) {
-      const items: Array<{ id: string; starred: boolean }> = []
+      const SEARCH_RE =
+        /(google\.[^/]+\/search)|(duckduckgo\.com\/?\?q=)|(google search)|(at duckduckgo)|(- bing search)/i
+      type Item = { id: string; tier: number; score: number }
+      const items: Item[] = []
       graph.forEachNode((id, attrs) => {
         const pageId = (attrs.pageId as string | undefined) ?? id
-        items.push({ id, starred: starredRef.current.has(pageId) })
+        const title = String(attrs.title ?? attrs.label ?? '')
+        const url = String(attrs.url ?? '')
+        const visitCount = typeof attrs.visitCount === 'number' ? attrs.visitCount : 0
+        const dwellMs = typeof attrs.dwellMs === 'number' ? attrs.dwellMs : 0
+        const isStarred = starredRef.current.has(pageId)
+        const isSearchLanding = SEARCH_RE.test(`${title} ${url}`)
+        // Engagement score: visit count + log of dwell-seconds. Log
+        // damps the long tail so one accidental tab left open for
+        // hours doesn't outrank a page revisited 30 times.
+        const score = visitCount + Math.log2(1 + Math.max(0, dwellMs) / 1000)
+        let tier: number
+        if (isStarred) tier = 0
+        else if (isSearchLanding) tier = 3
+        else if (score >= 4) tier = 1
+        else tier = 2
+        items.push({ id, tier, score })
       })
-      // Stable sort: starred first, otherwise keep iteration order.
-      items.sort((a, b) => Number(b.starred) - Number(a.starred))
-      // Tighter spacing now that we know up-front this column needs to
-      // fit in the viewport — 30 felt sparse with the default zoom.
-      const spacing = 18
-      const cy = ((items.length - 1) * spacing) / 2
-      items.forEach((it, i) => {
-        // Sigma's Y axis: positive = UP on screen. Index 0 (favorite)
-        // should get the most positive listY so it lands at the top
-        // of the column; the last item gets the most negative.
-        graph.setNodeAttribute(it.id, 'listY', cy - i * spacing)
+      // Sort: tier ascending; within tier by score descending so the
+      // heaviest favorites / engaged pages float above lighter ones.
+      items.sort((a, b) => a.tier - b.tier || b.score - a.score)
+
+      // Multi-column wrap. Derive items-per-column from the actual
+      // container height so a tall window uses one column and a short
+      // window wraps. Row pixels → graph units is a wash because we
+      // call setCustomBBox below to fit exactly this grid.
+      const sigma = sigmaRef.current
+      const containerH = sigma?.getContainer().clientHeight ?? 720
+      const rowSpacing = 18
+      const colSpacing = 90
+      // Reserve ~16% top/bottom padding so the column doesn't crowd
+      // edges (legend, FilterPanel sit in those margins).
+      const usableH = Math.max(160, containerH * 0.84)
+      // Each row of the column visually claims ~rowSpacing graph units;
+      // mapping back to pixels through camera ratio gives the per-row
+      // pixel target. Since we explicitly setCustomBBox to the grid
+      // bbox below, ratio≈1 after fit, so px≈graph-units works.
+      const itemsPerCol = Math.max(8, Math.floor(usableH / rowSpacing))
+      const numCols = Math.max(1, Math.ceil(items.length / itemsPerCol))
+      const lastColCount = items.length - (numCols - 1) * itemsPerCol
+      const colXStart = -((numCols - 1) * colSpacing) / 2
+      const rowYStart = ((itemsPerCol - 1) * rowSpacing) / 2
+
+      items.forEach((it, idx) => {
+        const col = Math.floor(idx / itemsPerCol)
+        const row = idx % itemsPerCol
+        // Sigma's Y axis: positive = UP on screen. Row 0 (top of
+        // column) gets the most positive Y; last row the most
+        // negative. Columns flow left → right.
+        const x = colXStart + col * colSpacing
+        const y = rowYStart - row * rowSpacing
+        graph.setNodeAttribute(it.id, 'listX', x)
+        graph.setNodeAttribute(it.id, 'listY', y)
       })
       sim.sync({ structural: false })
       sim.setListMode(true)
-      // Sigma's animatedReset returns to default (ratio=1, x=0.5,
-      // y=0.5) which is "fit everything" against the CURRENT node
-      // positions. But the nodes are still mid-transition right now
-      // — fitting at this moment fits the cluster, not the column.
-      // Schedule a second reset once the column is mostly formed so
-      // the camera ends up framing the final layout.
+
+      // Frame the camera around the *target* grid bbox immediately —
+      // animatedReset() reads CURRENT node positions, which are still
+      // mid-flight from the cluster, so it would otherwise frame the
+      // physics transient instead of the destination.
       try {
-        sigmaRef.current?.getCamera().animatedReset({ duration: 250 })
-      } catch {
-        /* ignore */
-      }
-      const settleFit = setTimeout(() => {
-        try {
-          sigmaRef.current?.refresh()
-          sigmaRef.current?.getCamera().animatedReset({ duration: 600 })
-        } catch {
-          /* sigma may be gone */
+        if (sigma) {
+          const padCol = colSpacing * 0.6
+          const padRow = rowSpacing * 2.5
+          // Use the LAST column's actual extent for the right edge
+          // so a stub final column doesn't yank the bbox wider than
+          // needed.
+          const xMin = colXStart - padCol
+          const xMax = colXStart + (numCols - 1) * colSpacing + padCol
+          const yMax = rowYStart + padRow
+          const yMin = rowYStart - (itemsPerCol - 1) * rowSpacing - padRow
+          // Stub-column compensation: when the last column is short
+          // its lowest node sits higher than yMin; that's fine, the
+          // empty space just frames into existing padding.
+          void lastColCount
+          sigma.setCustomBBox({ x: [xMin, xMax], y: [yMin, yMax] })
+          sigma.getCamera().animatedReset({ duration: 450 })
         }
-      }, 1200)
-      return () => clearTimeout(settleFit)
+      } catch {
+        /* sigma may be gone mid-effect */
+      }
     } else {
       graph.forEachNode((id) => {
         graph.setNodeAttribute(id, 'listY', null)
+        graph.setNodeAttribute(id, 'listX', null)
       })
       sim.sync({ structural: false })
       sim.setListMode(false)
+      // Restore the auto-bbox so subsequent layouts (constellation,
+      // search-narrowed) aren't trapped inside the list-mode bbox.
+      try {
+        sigmaRef.current?.setCustomBBox(null)
+      } catch {
+        /* ignore */
+      }
     }
   }, [bunchListMode, overlay, graph])
 
@@ -1835,8 +1952,9 @@ export function GraphView({ lens, api, overlay = false }: Props) {
             r={r.r}
             fill="none"
             stroke="#ffd166"
-            strokeWidth={1.5}
-            opacity={0.95}
+            strokeWidth={2.5}
+            opacity={1}
+            style={{ filter: 'drop-shadow(0 0 4px rgba(255, 209, 102, 0.7))' }}
           />
         ))}
       </svg>
@@ -1852,7 +1970,7 @@ export function GraphView({ lens, api, overlay = false }: Props) {
             borderRadius: 6,
             padding: '6px 14px',
             fontSize: 11.5,
-            color: '#d8d8e6',
+            color: 'var(--cool-text, #d8d8e6)',
             pointerEvents: 'none',
             boxShadow: '0 6px 18px rgba(0,0,0,0.4)',
           }}
@@ -1873,7 +1991,7 @@ export function GraphView({ lens, api, overlay = false }: Props) {
             border: '1px solid var(--cool-accent, #7c7cff)',
             borderRadius: 8,
             padding: '8px 12px',
-            color: '#d8d8e6',
+            color: 'var(--cool-text, #d8d8e6)',
             fontSize: 11.5,
             display: 'flex',
             alignItems: 'center',
@@ -1905,7 +2023,7 @@ export function GraphView({ lens, api, overlay = false }: Props) {
             style={{
               background: 'transparent',
               border: 'none',
-              color: '#a0a0c0',
+              color: 'var(--cool-text-muted, #a0a0c0)',
               cursor: 'pointer',
               fontSize: 14,
               padding: '0 4px',
@@ -2086,37 +2204,66 @@ function hexWithAlpha(hex: string, alpha: number): string {
   return `rgba(${r},${g},${b},${alpha})`
 }
 
-// Pre-graph match check on the raw ApiVisit — mirror of nodeMatches but on
-// API shape (no `tagNames` array yet; parses tag_names pipe string).
-function visitMatchesSearch(v: ApiVisit, q: string): boolean {
-  if (!q) return true
-  if (v.title && v.title.toLowerCase().includes(q)) return true
-  if (v.canonical_url && v.canonical_url.toLowerCase().includes(q)) return true
-  if (v.domain && v.domain.toLowerCase().includes(q)) return true
-  if (v.tag_names) {
-    for (const t of v.tag_names.split('|')) {
-      if (t && t.toLowerCase().includes(q)) return true
-    }
+// Split a query into independent terms. Whitespace separates terms; each term
+// must match somewhere (AND), but a single term need not appear adjacent to
+// the others. Lets the user type "pot pan" and hit titles like "Pan-Pot",
+// "Pan Pot", "pots and pans" without caring about word order or separators.
+function searchTerms(q: string): string[] {
+  return q
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((t) => t.length > 0)
+}
+
+function termMatches(term: string, haystacks: Array<string | undefined | null>): boolean {
+  for (const h of haystacks) {
+    if (h && h.toLowerCase().includes(term)) return true
   }
   return false
 }
 
-// Does this node match the current search query? Checks label, title, URL,
-// domain, and any tag (substring, case-insensitive).
+// Pre-graph match check on the raw ApiVisit — mirror of nodeMatches but on
+// API shape (no `tagNames` array yet; parses tag_names pipe string).
+function visitMatchesSearch(v: ApiVisit, q: string): boolean {
+  if (!q) return true
+  const terms = searchTerms(q)
+  if (terms.length === 0) return true
+  const tagFields = v.tag_names ? v.tag_names.split('|').filter(Boolean) : []
+  const fields: string[] = []
+  if (v.title) fields.push(v.title)
+  if (v.canonical_url) fields.push(v.canonical_url)
+  if (v.domain) fields.push(v.domain)
+  for (const t of tagFields) fields.push(t)
+  for (const term of terms) {
+    if (!termMatches(term, fields)) return false
+  }
+  return true
+}
+
+// Does this node match the current search query? Each whitespace-separated
+// term in the query must appear in at least one of: label, title, URL,
+// domain, or any tag (substring, case-insensitive). Word order doesn't
+// matter — "pot pan" matches "Pan-Pot" because both terms hit the title.
 function nodeMatches(
   attrs: { label?: unknown; title?: unknown; url?: unknown; domain?: unknown; tagNames?: unknown },
   q: string,
 ): boolean {
-  if (typeof attrs.label === 'string' && attrs.label.toLowerCase().includes(q)) return true
-  if (typeof attrs.title === 'string' && attrs.title.toLowerCase().includes(q)) return true
-  if (typeof attrs.url === 'string' && attrs.url.toLowerCase().includes(q)) return true
-  if (typeof attrs.domain === 'string' && attrs.domain.toLowerCase().includes(q)) return true
+  const terms = searchTerms(q)
+  if (terms.length === 0) return true
+  const fields: string[] = []
+  if (typeof attrs.label === 'string') fields.push(attrs.label)
+  if (typeof attrs.title === 'string') fields.push(attrs.title)
+  if (typeof attrs.url === 'string') fields.push(attrs.url)
+  if (typeof attrs.domain === 'string') fields.push(attrs.domain)
   if (Array.isArray(attrs.tagNames)) {
     for (const t of attrs.tagNames) {
-      if (typeof t === 'string' && t.toLowerCase().includes(q)) return true
+      if (typeof t === 'string') fields.push(t)
     }
   }
-  return false
+  for (const term of terms) {
+    if (!termMatches(term, fields)) return false
+  }
+  return true
 }
 
 // Custom hover renderer for Sigma — dark pill + bright text. Sigma's default

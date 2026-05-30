@@ -10,8 +10,8 @@ body {
   margin: 0;
   padding: 0;
   height: 100%;
-  background: #0d0d14;
-  color: #d8d8e6;
+  background: var(--cool-bg, #0d0d14);
+  color: var(--cool-text, #d8d8e6);
   font-family: -apple-system, 'Segoe UI', system-ui, sans-serif;
   font-size: 13px;
 }

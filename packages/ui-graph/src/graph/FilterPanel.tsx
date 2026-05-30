@@ -63,7 +63,6 @@ function activeFilterCount(f: GraphFilters, heatmapOn: boolean): number {
   // Default is ON; only count toward "active filters" when the user has
   // explicitly hidden queued visits so the badge reminds them.
   if (!f.showQueued) n++
-  if (!f.showEdges) n++
   return n
 }
 
@@ -106,7 +105,7 @@ export function FilterPanel({
         style={{
           ...PILL_BASE,
           background: hasAny ? 'var(--cool-active, #26264d)' : 'rgba(20, 20, 34, 0.92)',
-          color: hasAny ? '#fff' : '#d8d8e6',
+          color: hasAny ? '#fff' : 'var(--cool-text, #d8d8e6)',
           borderColor: hasAny ? 'var(--cool-accent, #7c7cff)' : 'var(--cool-border, #20203a)',
         }}
       >
@@ -132,7 +131,9 @@ export function FilterPanel({
         }}
       >
         <FunnelIcon />
-        <span style={{ fontWeight: 600, color: '#d8d8e6', fontSize: 11.5 }}>Filters</span>
+        <span style={{ fontWeight: 600, color: 'var(--cool-text, #d8d8e6)', fontSize: 11.5 }}>
+          Filters
+        </span>
         {hasAny && (
           <span style={{ fontSize: 10, color: 'var(--cool-accent, #7c7cff)' }}>· {count}</span>
         )}
@@ -176,7 +177,7 @@ export function FilterPanel({
           style={{
             background: 'transparent',
             border: 'none',
-            color: '#a0a0c0',
+            color: 'var(--cool-text-muted, #a0a0c0)',
             cursor: 'pointer',
             fontSize: 13,
             padding: '0 4px',
@@ -218,7 +219,7 @@ export function FilterPanel({
               width: '100%',
               padding: '4px 6px',
               background: 'var(--cool-bg, #0d0d14)',
-              color: '#d8d8e6',
+              color: 'var(--cool-text, #d8d8e6)',
               border: '1px solid var(--cool-border, #20203a)',
               borderRadius: 6,
               fontSize: 11.5,
@@ -269,13 +270,6 @@ export function FilterPanel({
             title="Hollow nodes for links you queued for later but haven't opened"
           >
             ◯ Queued
-          </Chip>
-          <Chip
-            active={filters.showEdges}
-            onClick={() => onChange({ ...filters, showEdges: !filters.showEdges })}
-            title="Show navigation / spawn / search edges. Off frees nodes from link springs so domain / tag / topic centroid pulls organize the layout."
-          >
-            ── Edges
           </Chip>
         </div>
 
@@ -335,7 +329,7 @@ const PANEL_BASE: React.CSSProperties = {
   border: '1px solid var(--cool-border, #20203a)',
   borderRadius: 10,
   boxShadow: '0 14px 36px rgba(0,0,0,0.55)',
-  color: '#d8d8e6',
+  color: 'var(--cool-text, #d8d8e6)',
   fontSize: 11,
   overflow: 'visible',
 }
@@ -346,7 +340,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
       <span
         style={{
           fontSize: 9.5,
-          color: '#7a7a99',
+          color: 'var(--cool-text-dim, #7a7a99)',
           textTransform: 'uppercase',
           letterSpacing: 0.6,
           fontWeight: 600,
@@ -368,7 +362,7 @@ function SearchBox({ value, onChange }: { value: string; onChange: (v: string) =
         style={{
           position: 'absolute',
           left: 8,
-          color: '#7a7a99',
+          color: 'var(--cool-text-dim, #7a7a99)',
           fontSize: 11,
           pointerEvents: 'none',
         }}
@@ -389,7 +383,7 @@ function SearchBox({ value, onChange }: { value: string; onChange: (v: string) =
           background: 'var(--cool-bg, #0d0d14)',
           border: '1px solid var(--cool-border, #20203a)',
           borderRadius: 14,
-          color: '#d8d8e6',
+          color: 'var(--cool-text, #d8d8e6)',
           fontSize: 11,
           outline: 'none',
           boxSizing: 'border-box',
@@ -406,7 +400,7 @@ function SearchBox({ value, onChange }: { value: string; onChange: (v: string) =
             right: 4,
             background: 'transparent',
             border: 'none',
-            color: '#a0a0c0',
+            color: 'var(--cool-text-muted, #a0a0c0)',
             cursor: 'pointer',
             fontSize: 12,
             padding: '0 4px',
@@ -433,7 +427,7 @@ function Chip({
   children: React.ReactNode
 }) {
   const bg = gold && active ? '#3d3315' : active ? 'var(--cool-active, #26264d)' : 'transparent'
-  const fg = gold && active ? '#ffd166' : active ? '#fff' : '#a0a0c0'
+  const fg = gold && active ? '#ffd166' : active ? '#fff' : 'var(--cool-text-muted, #a0a0c0)'
   const border = active
     ? gold
       ? '#ffd16655'
@@ -484,7 +478,7 @@ function MultiSelect({
           textAlign: 'left',
           padding: '4px 8px',
           background: count > 0 ? 'var(--cool-active, #26264d)' : 'transparent',
-          color: count > 0 ? '#fff' : '#a0a0c0',
+          color: count > 0 ? '#fff' : 'var(--cool-text-muted, #a0a0c0)',
           border:
             '1px solid ' +
             (count > 0 ? 'var(--cool-accent, #7c7cff)' : 'var(--cool-border, #20203a)'),
@@ -526,7 +520,7 @@ function MultiSelect({
             }}
           >
             {all.length === 0 ? (
-              <div style={{ padding: 8, color: '#7a7a99' }}>None yet</div>
+              <div style={{ padding: 8, color: 'var(--cool-text-dim, #7a7a99)' }}>None yet</div>
             ) : (
               <>
                 {count > 0 && (
@@ -564,7 +558,7 @@ function MultiSelect({
                         background: on ? 'var(--cool-active, #26264d)' : 'transparent',
                         border: 'none',
                         cursor: 'pointer',
-                        color: on ? '#fff' : '#a0a0c0',
+                        color: on ? '#fff' : 'var(--cool-text-muted, #a0a0c0)',
                         fontSize: 11,
                         borderRadius: 4,
                       }}
@@ -648,7 +642,7 @@ function TimeRangePicker({
           width: '100%',
           padding: '4px 6px',
           background: 'var(--cool-bg, #0d0d14)',
-          color: '#d8d8e6',
+          color: 'var(--cool-text, #d8d8e6)',
           border: '1px solid var(--cool-border, #20203a)',
           borderRadius: 6,
           fontSize: 11.5,
@@ -684,7 +678,7 @@ function DateInput({
       <span
         style={{
           fontSize: 9,
-          color: '#5a5a8a',
+          color: 'var(--cool-text-faint, #5a5a8a)',
           textTransform: 'uppercase',
           letterSpacing: 0.5,
         }}
@@ -699,7 +693,7 @@ function DateInput({
           width: '100%',
           padding: '3px 5px',
           background: 'var(--cool-bg, #0d0d14)',
-          color: '#d8d8e6',
+          color: 'var(--cool-text, #d8d8e6)',
           border: '1px solid var(--cool-border, #20203a)',
           borderRadius: 5,
           fontSize: 10.5,

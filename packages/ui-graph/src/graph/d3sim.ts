@@ -56,10 +56,14 @@ interface SimNode extends SimulationNodeDatum {
   primaryTag?: string
   topicId?: string
   /** When non-null and the sim is in list-mode, this is the target Y
-   * coordinate the node should drift toward. X targets 0. Computed
-   * by GraphView when listMode flips on (favorites first, then the
-   * rest in render-order). */
+   * coordinate the node should drift toward. Computed by GraphView
+   * when listMode flips on (ranked by favorites → engagement → others
+   * → search-engine queries). */
   listY?: number | null
+  /** Target X for list-mode multi-column layout. When the column
+   * count is 1 this stays at 0; otherwise nodes get spread across
+   * columns so the whole grid fits in the viewport. */
+  listX?: number | null
 }
 interface SimLink extends SimulationLinkDatum<SimNode> {
   source: string | SimNode
@@ -108,6 +112,13 @@ export interface PhysicsSim {
    * the graph reorganizes immediately when the user drags Clusters
    * panel sliders. Omitted axes are left unchanged. */
   setStrengths(s: { domain?: number; tag?: number; topic?: number }): void
+  /** Apply a temporary center-pull when filters hide most nodes, so
+   * the remaining handful compresses toward origin instead of
+   * holding the wide centroid-wheel layout it would naturally take.
+   * `strength` is 0..0.2 typically — 0 disables (constellation natural).
+   * Composes with bunch-mode center pull (whichever is stronger wins
+   * since both target origin). */
+  setFilterGravity(strength: number): void
 }
 
 /**
@@ -210,6 +221,7 @@ export function createPhysicsSim(
       const primaryTag = typeof attrs.primaryTag === 'string' ? attrs.primaryTag : undefined
       const topicId = typeof attrs.topicId === 'string' ? attrs.topicId : undefined
       const listY = typeof attrs.listY === 'number' ? attrs.listY : null
+      const listX = typeof attrs.listX === 'number' ? attrs.listX : null
       if (!node) {
         node = {
           id,
@@ -220,10 +232,11 @@ export function createPhysicsSim(
           primaryTag,
           topicId,
           listY,
+          listX,
         }
         nodeById.set(id, node)
       } else {
-        // Size, domain, primaryTag, topicId, listY can change between
+        // Size, domain, primaryTag, topicId, listX/Y can change between
         // syncs. Keep the SimNode identity (so velocity / pin state
         // survive) but refresh the mutable fields that forces read.
         node.size = typeof attrs.size === 'number' ? attrs.size : node.size
@@ -231,6 +244,7 @@ export function createPhysicsSim(
         node.primaryTag = primaryTag
         node.topicId = topicId
         node.listY = listY
+        node.listX = listX
       }
       nodes.push(node)
     })
@@ -422,11 +436,27 @@ export function createPhysicsSim(
     sim?.alpha(0.4).restart()
   }
 
+  // Single-holder selection lock. lockSelected acts as a "select this
+  // node now" — it RELEASES whoever was previously selected so a click
+  // on B while A is held cleanly transfers ownership to B without
+  // relying on React useEffect cleanup ordering. Drag pins (`pin`)
+  // are a separate concept and don't touch this.
+  let currentlySelected: string | null = null
+
   function lockSelected(id: string): void {
     const n = nodeById.get(id)
     if (!n) return
+    // Release prior holder, if any.
+    if (currentlySelected && currentlySelected !== id) {
+      const prev = nodeById.get(currentlySelected)
+      if (prev) {
+        prev.fx = null
+        prev.fy = null
+      }
+    }
     if (typeof n.x === 'number') n.fx = n.x
     if (typeof n.y === 'number') n.fy = n.y
+    currentlySelected = id
     // No restart — other nodes keep their natural physics; this one just
     // refuses to move from where it was when locked.
   }
@@ -436,6 +466,7 @@ export function createPhysicsSim(
     if (!n) return
     n.fx = null
     n.fy = null
+    if (currentlySelected === id) currentlySelected = null
     // Same — silent release. The node rejoins the natural equilibrium on
     // the next tick the sim runs.
   }
@@ -449,13 +480,12 @@ export function createPhysicsSim(
     if (!sim) ensureSim()
     if (!sim) return
     if (on) {
-      // Swap bunch-toward-center for column-toward-(0,listY). High
-      // strength so the column forms decisively over ~2s of ticks.
-      // We DON'T touch links / collide / charge — collide keeps
-      // overlap clean inside the column; link springs still act
-      // (mostly cosmetic since edges are dropped in bunch).
+      // Swap bunch-toward-center for grid-toward-(listX,listY). High
+      // strength so the layout forms decisively over ~2s of ticks.
+      // listX defaults to 0 (single column); multi-column layouts
+      // spread nodes horizontally by setting listX per node.
       sim
-        .force('bunchX', forceX<SimNode>(0).strength(0.9))
+        .force('bunchX', forceX<SimNode>((n) => n.listX ?? 0).strength(0.9))
         .force('bunchY', forceY<SimNode>((n) => n.listY ?? 0).strength(0.9))
         .alpha(0.7)
         .alphaTarget(0.05)
@@ -538,6 +568,34 @@ export function createPhysicsSim(
     sim.alpha(0.4).restart()
   }
 
+  // Filter-driven center gravity. Constellation has no native
+  // bunch force, so when filters narrow the graph to a handful of
+  // nodes they'd otherwise stay spread across their domain-wheel
+  // slots. We add a center-pull whose strength scales with how
+  // much was filtered out: ~0 for "nothing filtered", up to ~0.18
+  // for "almost everything filtered" — same ceiling as bunch
+  // gravity so the visual feels consistent.
+  let curFilterGravity = 0
+  function setFilterGravity(strength: number): void {
+    if (!sim) ensureSim()
+    if (!sim) return
+    const g = Math.max(0, Math.min(0.25, strength))
+    if (Math.abs(g - curFilterGravity) < 0.005) return
+    curFilterGravity = g
+    if (g <= 0.001) {
+      // Only clear the forces if bunch isn't using them. In bunch
+      // mode setListMode owns bunchX/Y; leave it alone.
+      if (!options.bunchCenter) {
+        sim.force('filterGravityX', null).force('filterGravityY', null)
+      }
+    } else {
+      sim
+        .force('filterGravityX', forceX<SimNode>(0).strength(g))
+        .force('filterGravityY', forceY<SimNode>(0).strength(g))
+    }
+    sim.alpha(0.4).restart()
+  }
+
   return {
     sync,
     pin,
@@ -548,6 +606,7 @@ export function createPhysicsSim(
     setListMode,
     setLinkStrength,
     setStrengths,
+    setFilterGravity,
   }
 }
 

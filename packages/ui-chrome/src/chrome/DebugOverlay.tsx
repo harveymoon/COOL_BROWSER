@@ -81,7 +81,7 @@ export function DebugOverlay({ onClose }: Props) {
         borderRadius: 8,
         boxShadow: '0 18px 48px rgba(0,0,0,0.7)',
         zIndex: 9000,
-        color: '#d8d8e6',
+        color: 'var(--cool-text, #d8d8e6)',
         fontFamily: 'ui-monospace, Menlo, Consolas, monospace',
         fontSize: 11,
         overflow: 'hidden',
@@ -100,7 +100,7 @@ export function DebugOverlay({ onClose }: Props) {
         }}
       >
         <span style={{ color: '#ff8e5c', fontWeight: 700 }}>◉ DEBUG</span>
-        <span style={{ color: '#a0a0c0' }}>views · refreshes every 1s</span>
+        <span style={{ color: 'var(--cool-text-muted, #a0a0c0)' }}>views · refreshes every 1s</span>
         <span style={{ flex: 1 }} />
         <button
           onClick={refresh}
@@ -108,7 +108,7 @@ export function DebugOverlay({ onClose }: Props) {
           style={{
             background: 'transparent',
             border: '1px solid #2c2c52',
-            color: '#a0a0c0',
+            color: 'var(--cool-text-muted, #a0a0c0)',
             padding: '2px 8px',
             borderRadius: 4,
             cursor: 'pointer',
@@ -123,7 +123,7 @@ export function DebugOverlay({ onClose }: Props) {
           style={{
             background: 'transparent',
             border: 'none',
-            color: '#a0a0c0',
+            color: 'var(--cool-text-muted, #a0a0c0)',
             cursor: 'pointer',
             fontSize: 14,
             padding: '0 4px',
@@ -135,7 +135,7 @@ export function DebugOverlay({ onClose }: Props) {
 
       <div style={{ overflowY: 'auto', padding: 12, flex: 1 }}>
         {err && <div style={{ color: '#ff7c8a', marginBottom: 8 }}>error: {err}</div>}
-        {!snap && !err && <div style={{ color: '#7a7a99' }}>loading…</div>}
+        {!snap && !err && <div style={{ color: 'var(--cool-text-dim, #7a7a99)' }}>loading…</div>}
         {snap && (
           <>
             <div style={{ color: '#7ce8ff', marginBottom: 6 }}>
@@ -183,10 +183,15 @@ function WindowCard({ win }: { win: DebugWindow }) {
         background: 'rgba(20, 20, 34, 0.5)',
       }}
     >
-      <div style={{ color: win.focused ? '#7ce8ff' : '#a0a0c0', fontWeight: 700 }}>
+      <div
+        style={{
+          color: win.focused ? '#7ce8ff' : 'var(--cool-text-muted, #a0a0c0)',
+          fontWeight: 700,
+        }}
+      >
         window {win.id} {win.focused ? '· FOCUSED' : ''}
       </div>
-      <div style={{ color: '#7a7a99', fontSize: 10 }}>
+      <div style={{ color: 'var(--cool-text-dim, #7a7a99)', fontSize: 10 }}>
         content {win.contentBounds.width}×{win.contentBounds.height} @ ({win.contentBounds.x},
         {win.contentBounds.y})
       </div>
@@ -210,13 +215,13 @@ function TabRow({ tab, isSelected }: { tab: DebugTab; isSelected: boolean }) {
   const tagColor = tab.isDestroyed
     ? '#ff7c8a'
     : !tab.visible
-      ? '#7a7a99'
+      ? 'var(--cool-text-dim, #7a7a99)'
       : isSelected
         ? '#7ce8ff'
-        : '#d8d8e6'
+        : 'var(--cool-text, #d8d8e6)'
   // Diagnose "stuck on stay cool / about:blank" tabs.
   const isStayCool = tab.url.includes('new-tab.html') || tab.url === 'about:blank' || tab.url === ''
-  const titleColor = isStayCool ? '#ffb46e' : '#d8d8e6'
+  const titleColor = isStayCool ? '#ffb46e' : 'var(--cool-text, #d8d8e6)'
   return (
     <div
       style={{
@@ -228,7 +233,7 @@ function TabRow({ tab, isSelected }: { tab: DebugTab; isSelected: boolean }) {
     >
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
         <span style={{ color: tagColor, width: 14 }}>{tag}</span>
-        <span style={{ color: '#a0a0c0' }}>{tab.id}</span>
+        <span style={{ color: 'var(--cool-text-muted, #a0a0c0)' }}>{tab.id}</span>
         <span
           style={{
             color: titleColor,
@@ -242,13 +247,13 @@ function TabRow({ tab, isSelected }: { tab: DebugTab; isSelected: boolean }) {
         </span>
       </div>
       {tab.bounds && (
-        <div style={{ color: '#5a5a8a', fontSize: 9.5, marginLeft: 20 }}>
+        <div style={{ color: 'var(--cool-text-faint, #5a5a8a)', fontSize: 9.5, marginLeft: 20 }}>
           {tab.bounds.width}×{tab.bounds.height} @ ({tab.bounds.x},{tab.bounds.y})
         </div>
       )}
       <div
         style={{
-          color: '#5a5a8a',
+          color: 'var(--cool-text-faint, #5a5a8a)',
           fontSize: 9.5,
           marginLeft: 20,
           overflow: 'hidden',

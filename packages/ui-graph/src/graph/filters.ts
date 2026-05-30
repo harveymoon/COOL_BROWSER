@@ -88,6 +88,82 @@ export const EMPTY_FILTERS: GraphFilters = {
   clusters: DEFAULT_CLUSTERS,
 }
 
+// ----- Persistence -----
+//
+// Filters + cluster settings ride localStorage so the user gets back the
+// exact view they had last session. `search` is intentionally NOT
+// persisted: it's a transient URL-bar query, restoring it would surprise
+// the user with a half-narrowed graph next launch. Sets serialize to
+// arrays since JSON can't round-trip Set.
+//
+// Versioned key so a future shape change doesn't crash readers — bump
+// the version when GraphFilters or ClustersFilter gain/lose fields and
+// migration would be more work than reset-to-defaults.
+
+const STORAGE_KEY = 'cool:graph-filters/v1'
+
+interface SerializedFilters {
+  time?: TimeWindow
+  starredOnly?: boolean
+  domains?: string[]
+  tags?: string[]
+  minDwellMs?: number
+  nodeScale?: NodeScale
+  showQueued?: boolean
+  showEdges?: boolean
+  customSinceMs?: number
+  customUntilMs?: number
+  clusters?: Partial<ClustersFilter>
+}
+
+export function loadFiltersFromStorage(): GraphFilters {
+  try {
+    if (typeof localStorage === 'undefined') return EMPTY_FILTERS
+    const raw = localStorage.getItem(STORAGE_KEY)
+    if (!raw) return EMPTY_FILTERS
+    const data = JSON.parse(raw) as SerializedFilters
+    return {
+      ...EMPTY_FILTERS,
+      time: data.time ?? EMPTY_FILTERS.time,
+      starredOnly: typeof data.starredOnly === 'boolean' ? data.starredOnly : false,
+      domains: new Set(Array.isArray(data.domains) ? data.domains : []),
+      tags: new Set(Array.isArray(data.tags) ? data.tags : []),
+      minDwellMs: typeof data.minDwellMs === 'number' ? data.minDwellMs : 0,
+      // search left as '' — transient.
+      nodeScale: data.nodeScale ?? EMPTY_FILTERS.nodeScale,
+      showQueued: typeof data.showQueued === 'boolean' ? data.showQueued : true,
+      showEdges: typeof data.showEdges === 'boolean' ? data.showEdges : true,
+      customSinceMs: typeof data.customSinceMs === 'number' ? data.customSinceMs : 0,
+      customUntilMs: typeof data.customUntilMs === 'number' ? data.customUntilMs : 0,
+      clusters: { ...DEFAULT_CLUSTERS, ...(data.clusters ?? {}) },
+    }
+  } catch {
+    return EMPTY_FILTERS
+  }
+}
+
+export function saveFiltersToStorage(f: GraphFilters): void {
+  try {
+    if (typeof localStorage === 'undefined') return
+    const data: SerializedFilters = {
+      time: f.time,
+      starredOnly: f.starredOnly,
+      domains: Array.from(f.domains),
+      tags: Array.from(f.tags),
+      minDwellMs: f.minDwellMs,
+      nodeScale: f.nodeScale,
+      showQueued: f.showQueued,
+      showEdges: f.showEdges,
+      customSinceMs: f.customSinceMs,
+      customUntilMs: f.customUntilMs,
+      clusters: f.clusters,
+    }
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(data))
+  } catch {
+    /* localStorage full or disabled — silently no-op */
+  }
+}
+
 /**
  * Map a visit's stats to a render size in graphology units, given the
  * user's chosen scale mode. Floor is small enough that quiet pages still

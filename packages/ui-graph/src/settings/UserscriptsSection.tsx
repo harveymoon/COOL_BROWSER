@@ -188,7 +188,7 @@ export function UserscriptsSection({ api }: Props) {
           fontSize: 11.5,
         }}
       >
-        <span style={{ color: '#7a7a99', fontWeight: 600 }}>Folder</span>
+        <span style={{ color: 'var(--cool-text-dim, #7a7a99)', fontWeight: 600 }}>Folder</span>
         <code
           style={{
             ...inlineCode,
@@ -211,13 +211,15 @@ export function UserscriptsSection({ api }: Props) {
         <button onClick={createNew} style={primaryBtn}>
           + New script
         </button>
-        <span style={{ color: '#7a7a99', fontSize: 11 }}>
+        <span style={{ color: 'var(--cool-text-dim, #7a7a99)', fontSize: 11 }}>
           Or drop a <code style={inlineCode}>.user.js</code> into the watched directory.
         </span>
       </div>
 
       {scripts.length === 0 ? (
-        <div style={{ color: '#7a7a99', fontSize: 12 }}>No userscripts yet.</div>
+        <div style={{ color: 'var(--cool-text-dim, #7a7a99)', fontSize: 12 }}>
+          No userscripts yet.
+        </div>
       ) : (
         <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
           {scripts.map((s) => (
@@ -237,7 +239,7 @@ export function UserscriptsSection({ api }: Props) {
                 style={{
                   ...togglePill,
                   background: s.enabled ? 'var(--cool-active, #26264d)' : 'transparent',
-                  color: s.enabled ? '#fff' : '#7a7a99',
+                  color: s.enabled ? '#fff' : 'var(--cool-text-dim, #7a7a99)',
                   borderColor: s.enabled
                     ? 'var(--cool-accent, #7c7cff)'
                     : 'var(--cool-border, #20203a)',
@@ -249,7 +251,7 @@ export function UserscriptsSection({ api }: Props) {
                 <div
                   style={{
                     fontSize: 12,
-                    color: '#d8d8e6',
+                    color: 'var(--cool-text, #d8d8e6)',
                     fontWeight: 600,
                     overflow: 'hidden',
                     textOverflow: 'ellipsis',
@@ -258,13 +260,15 @@ export function UserscriptsSection({ api }: Props) {
                 >
                   {s.name || '(no @name)'}{' '}
                   {s.version && (
-                    <span style={{ color: '#7a7a99', fontWeight: 400 }}>v{s.version}</span>
+                    <span style={{ color: 'var(--cool-text-dim, #7a7a99)', fontWeight: 400 }}>
+                      v{s.version}
+                    </span>
                   )}
                 </div>
                 <div
                   style={{
                     fontSize: 10.5,
-                    color: '#7a7a99',
+                    color: 'var(--cool-text-dim, #7a7a99)',
                     overflow: 'hidden',
                     textOverflow: 'ellipsis',
                     whiteSpace: 'nowrap',
@@ -303,11 +307,15 @@ export function UserscriptsSection({ api }: Props) {
               marginBottom: 6,
             }}
           >
-            <span style={{ fontSize: 11, color: '#7a7a99', fontWeight: 600 }}>EDITING</span>
-            <span style={{ fontSize: 12, color: '#d8d8e6' }}>
+            <span style={{ fontSize: 11, color: 'var(--cool-text-dim, #7a7a99)', fontWeight: 600 }}>
+              EDITING
+            </span>
+            <span style={{ fontSize: 12, color: 'var(--cool-text, #d8d8e6)' }}>
               {editingScript.name || '(no @name)'}
             </span>
-            <span style={{ color: '#7a7a99', fontSize: 10 }}>Ctrl+S to save</span>
+            <span style={{ color: 'var(--cool-text-dim, #7a7a99)', fontSize: 10 }}>
+              Ctrl+S to save
+            </span>
             <span style={{ flex: 1 }} />
             <button onClick={closeEditor} style={smallBtn}>
               Close
@@ -340,7 +348,7 @@ const smallBtn: React.CSSProperties = {
   background: 'transparent',
   border: '1px solid var(--cool-border, #20203a)',
   borderRadius: 4,
-  color: '#a0a0c0',
+  color: 'var(--cool-text-muted, #a0a0c0)',
   fontSize: 11,
   cursor: 'pointer',
 }
@@ -364,5 +372,5 @@ const inlineCode: React.CSSProperties = {
   borderRadius: 3,
   fontFamily: 'Consolas, "Courier New", monospace',
   fontSize: 10,
-  color: '#d8d8e6',
+  color: 'var(--cool-text, #d8d8e6)',
 }

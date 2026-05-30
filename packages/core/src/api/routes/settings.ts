@@ -76,6 +76,13 @@ const SETTINGS: ReadonlyArray<SettingSpec> = [
   // First time the user enabled ad block (epoch ms). Used to show
   // "blocked N items since <date>" in the stats panel.
   { key: 'ad_block_since', default: '0' },
+  // Comma-separated hostnames where every URL should collapse to the
+  // origin (path + query stripped). On top of the built-in list in
+  // canonical.ts (calendar.google.com, accounts.google.com). Used for
+  // single-page apps where path variation is internal navigation that
+  // doesn't deserve its own node in the graph. Subdomain suffix match
+  // so `foo.com` also catches `app.foo.com`.
+  { key: 'canonical_collapse_hosts', default: '' },
 ]
 
 const SETTING_BY_KEY = new Map(SETTINGS.map((s) => [s.key, s]))

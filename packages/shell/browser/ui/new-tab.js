@@ -1,6 +1,5 @@
-// Rotating cool-themed phrases. Inline scripts are blocked under MV3
-// default CSP, so this lives in its own file. Picks a random phrase
-// every ~6 seconds with a fade transition.
+// Random cool-themed phrase picked once per page load. Inline scripts
+// are blocked under MV3 default CSP, so this lives in its own file.
 
 const PHRASES = [
   'stay cool',
@@ -39,22 +38,5 @@ const PHRASES = [
 
 const el = document.getElementById('phrase')
 if (el) {
-  let lastIndex = -1
-  // Set an initial random phrase so two opens in a row don't show the
-  // same one.
-  let start = Math.floor(Math.random() * PHRASES.length)
-  el.textContent = PHRASES[start]
-  lastIndex = start
-
-  function next() {
-    let i = Math.floor(Math.random() * PHRASES.length)
-    if (i === lastIndex) i = (i + 1) % PHRASES.length
-    lastIndex = i
-    el.classList.add('fading')
-    setTimeout(() => {
-      el.textContent = PHRASES[i]
-      el.classList.remove('fading')
-    }, 700)
-  }
-  setInterval(next, 6000)
+  el.textContent = PHRASES[Math.floor(Math.random() * PHRASES.length)]
 }

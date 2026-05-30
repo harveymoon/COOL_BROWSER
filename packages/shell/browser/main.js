@@ -31,6 +31,7 @@ const {
   ApiServer,
   maybeRecanonicalize,
   canonicalize,
+  setUserCollapseHosts,
   UserscriptRepo,
   startUserscriptWatcher,
   buildRunListForUrl,
@@ -38,6 +39,120 @@ const {
   SemanticIndexer,
 } = require('@cool/core')
 const { randomUUID } = require('node:crypto')
+
+// ---- Theme color math (mirror of ui-chrome/src/hooks/useAccent.ts) ----
+// Title bar overlay (OS-rendered minimize/max/close buttons on Windows)
+// and the new-tab page live outside the React renderer that owns CSS
+// vars — so the shell has to derive the same color ladder itself.
+function _hexToRgb(hex) {
+  const m = /^#([0-9a-f]{6})$/i.exec(hex || '')
+  if (!m) return null
+  const v = parseInt(m[1], 16)
+  return { r: (v >> 16) & 0xff, g: (v >> 8) & 0xff, b: v & 0xff }
+}
+function _rgbToHsl(r, g, b) {
+  const rn = r / 255
+  const gn = g / 255
+  const bn = b / 255
+  const max = Math.max(rn, gn, bn)
+  const min = Math.min(rn, gn, bn)
+  let h = 0
+  let s = 0
+  const l = (max + min) / 2
+  if (max !== min) {
+    const d = max - min
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min)
+    if (max === rn) h = (gn - bn) / d + (gn < bn ? 6 : 0)
+    else if (max === gn) h = (bn - rn) / d + 2
+    else h = (rn - gn) / d + 4
+    h /= 6
+  }
+  return { h: h * 360, s: s * 100, l: l * 100 }
+}
+function _hslToHex(h, s, l) {
+  const sn = Math.max(0, Math.min(100, s)) / 100
+  const ln = Math.max(0, Math.min(100, l)) / 100
+  const c = (1 - Math.abs(2 * ln - 1)) * sn
+  const hp = (h % 360) / 60
+  const x = c * (1 - Math.abs((hp % 2) - 1))
+  let r = 0
+  let g = 0
+  let b = 0
+  if (hp < 1) [r, g, b] = [c, x, 0]
+  else if (hp < 2) [r, g, b] = [x, c, 0]
+  else if (hp < 3) [r, g, b] = [0, c, x]
+  else if (hp < 4) [r, g, b] = [0, x, c]
+  else if (hp < 5) [r, g, b] = [x, 0, c]
+  else [r, g, b] = [c, 0, x]
+  const m = ln - c / 2
+  const to = (v) =>
+    Math.round((v + m) * 255)
+      .toString(16)
+      .padStart(2, '0')
+  return '#' + to(r) + to(g) + to(b)
+}
+
+/** Inject a <style> tag into a webContents that maps cool's CSS
+ *  variables to the current theme. Used for the new-tab placeholder
+ *  page which is its own chrome-extension origin and doesn't share
+ *  the main chrome's :root vars. */
+function injectNewTabTheme(wc, colors) {
+  const css = `
+    :root {
+      --cool-bg: ${colors.bg};
+      --cool-surface: ${colors.surface};
+      --cool-border: ${colors.border};
+      --cool-border-strong: ${colors.borderStrong};
+      --cool-hover: ${colors.hover};
+      --cool-active: ${colors.active};
+      --cool-text: ${colors.text};
+      --cool-text-muted: ${colors.textMuted};
+      --cool-text-dim: ${colors.textDim};
+      --cool-text-faint: ${colors.textFaint};
+    }
+    html, body { background: ${colors.bg}; color: ${colors.textFaint}; }
+  `
+  try {
+    wc.insertCSS(css)
+  } catch (_e) {
+    /* webContents may be torn down */
+  }
+}
+
+/** Resolve the full color ladder from the user's stored surface_hue.
+ *  Mirrors useAccent.applyTheme so the OS title bar + new-tab page
+ *  use the same palette as the React chrome. */
+function deriveThemeColors(surfaceHue) {
+  const rgb = _hexToRgb(surfaceHue || '#20203a')
+  if (!rgb) {
+    return {
+      bg: '#0d0d14',
+      surface: '#141422',
+      border: '#20203a',
+      borderStrong: '#2c2c52',
+      hover: '#1c1c33',
+      active: '#26264d',
+      text: '#d8d8e6',
+      textMuted: '#a0a0c0',
+      textDim: '#7a7a99',
+      textFaint: '#5a5a8a',
+    }
+  }
+  const { h, s, l } = _rgbToHsl(rgb.r, rgb.g, rgb.b)
+  const sat = 12
+  return {
+    bg: _hslToHex(h, s, Math.max(3, l - 13)),
+    surface: _hslToHex(h, s, Math.max(4, l - 7)),
+    border: surfaceHue || '#20203a',
+    borderStrong: _hslToHex(h, s, l + 6),
+    hover: _hslToHex(h, s, Math.max(4, l - 3)),
+    active: _hslToHex(h, s, l + 10),
+    text: _hslToHex(h, sat, 88),
+    textMuted: _hslToHex(h, sat, 70),
+    textDim: _hslToHex(h, sat, 54),
+    textFaint: _hslToHex(h, sat, 45),
+  }
+}
 
 // Drop the "AutomationControlled" Blink feature so Chromium's bot-detection
 // signal isn't set in navigator.webdriver / etc. Must be applied BEFORE the
@@ -633,6 +748,21 @@ class TabbedBrowserWindow {
         console.warn('[cool/dbg] extensions.addTab threw for id=', tab.id, e?.message || e)
       }
 
+      // Theme-paint the new-tab placeholder. The page is its own
+      // chrome-extension origin and doesn't share the main chrome's
+      // CSS vars, so the shell injects them on every load.
+      try {
+        const repaint = () => {
+          const url = tab.webContents.getURL?.() || ''
+          if (!url.includes('/new-tab.html')) return
+          injectNewTabTheme(tab.webContents, Browser.instance._currentThemeColors())
+        }
+        tab.webContents.on('did-finish-load', repaint)
+        tab.webContents.on('did-navigate', repaint)
+      } catch (e) {
+        console.warn('[cool/theme] new-tab inject wire failed', e?.message || e)
+      }
+
       if (self.tracker) {
         try {
           const wcId = tab.webContents.id
@@ -668,8 +798,19 @@ class TabbedBrowserWindow {
     // window's titlebar / taskbar entry shows what the user is
     // actually looking at instead of just "cool". Empty page titles
     // fall back to hostname / URL.
+    //
+    // When `coolTitleSuppressed` is true (set by the urlbar-space IPC
+    // while the graph overlay is open), we collapse the title down to
+    // just "cool" so the user's window chrome doesn't keep advertising
+    // the page they navigated AWAY from while they're browsing the
+    // graph. The page-title-updated listener still fires; we just
+    // ignore the page title until the overlay closes.
     const updateWindowTitle = (tab) => {
       try {
+        if (self.window.coolTitleSuppressed) {
+          self.window.setTitle('cool')
+          return
+        }
         if (!tab || !tab.webContents || tab.webContents.isDestroyed?.()) return
         const pageTitle = (tab.webContents.getTitle() || '').trim()
         const url = tab.webContents.getURL() || ''
@@ -685,6 +826,9 @@ class TabbedBrowserWindow {
         console.warn('[cool/title] setTitle failed', e?.message || e)
       }
     }
+    // Expose so Browser.initIpc can re-stamp the title when the graph
+    // overlay opens / closes without re-implementing the lookup logic.
+    self._restampWindowTitle = () => updateWindowTitle(self.tabs.selected)
 
     this.tabs.on('tab-selected', function onTabSelected(tab) {
       console.log(
@@ -805,6 +949,11 @@ class Browser {
     this.ready = new Promise((resolve) => {
       this.resolveReady = resolve
     })
+    // Singleton-ish reference so subcomponents (TabbedBrowserWindow's
+    // tab-created handler, anything else that doesn't get the
+    // instance passed explicitly) can read theme state without a
+    // refactor. Re-assignment per fresh launch is fine.
+    Browser.instance = this
 
     app.whenReady().then(this.init.bind(this))
 
@@ -829,6 +978,20 @@ class Browser {
 
   getFocusedWindow() {
     return this.windows.find((w) => w.window.isFocused()) || this.windows[0]
+  }
+
+  /** Read the user's surface_hue from kv (if available) and derive the
+   *  full color ladder. Falls back to defaults when the DB isn't open
+   *  yet (early window creation during boot). */
+  _currentThemeColors() {
+    try {
+      const row = this.db?.handle
+        ?.prepare('SELECT value FROM kv WHERE key = ?')
+        .get('settings:surface_hue')
+      return deriveThemeColors(row?.value || '#20203a')
+    } catch (_e) {
+      return deriveThemeColors('#20203a')
+    }
   }
 
   getWindowFromBrowserWindow(window) {
@@ -1220,6 +1383,76 @@ class Browser {
       if (!evt.keys.some((k) => k === 'single_instance_views' || k === 'single_instance_exempt'))
         return
       applySingleInstancePolicy()
+    })
+
+    // Pump user-defined URL canonicalization collapse hosts into core
+    // so canonicalize() applies them alongside the builtin list. Read
+    // on boot and re-read whenever the user edits the setting. Pages
+    // already in the DB won't re-collapse without a CANONICALIZATION_VERSION
+    // bump — by design, since we don't want every settings tweak to
+    // rewrite the whole pages table.
+    const applyCanonicalCollapseHosts = () => {
+      try {
+        const row = this.db.handle
+          .prepare('SELECT value FROM kv WHERE key = ?')
+          .get('settings:canonical_collapse_hosts')
+        const csv = (row && row.value) || ''
+        const hosts = csv
+          .split(',')
+          .map((s) => s.trim().toLowerCase())
+          .filter(Boolean)
+        setUserCollapseHosts(hosts)
+      } catch (e) {
+        console.warn('[cool/canonical] applyCanonicalCollapseHosts failed', e?.message || e)
+      }
+    }
+    applyCanonicalCollapseHosts()
+    this.bus.on((evt) => {
+      if (evt.type !== 'settings.updated') return
+      if (!evt.keys.some((k) => k === 'canonical_collapse_hosts')) return
+      applyCanonicalCollapseHosts()
+    })
+
+    // Theme propagation to OS-rendered surfaces (title bar overlay)
+    // and the new-tab page. Both live outside the React renderer that
+    // owns CSS vars; we re-apply on settings.updated so a color
+    // change from Settings → Appearance is reflected without a
+    // restart. Initial application happens at window-creation time
+    // via `_currentThemeColors()`.
+    const applyThemeToShell = () => {
+      const colors = this._currentThemeColors()
+      for (const win of this.windows) {
+        const bw = win.window
+        if (!bw || bw.isDestroyed()) continue
+        if (typeof bw.setTitleBarOverlay === 'function') {
+          try {
+            bw.setTitleBarOverlay({ color: colors.bg, symbolColor: colors.text, height: 31 })
+          } catch (_e) {
+            /* unsupported platform */
+          }
+        }
+        if (typeof bw.setBackgroundColor === 'function') {
+          try {
+            bw.setBackgroundColor(colors.bg)
+          } catch (_e) {
+            /* ignore */
+          }
+        }
+        // Re-inject the new-tab theme CSS into every tab currently on
+        // the new-tab placeholder. Same code path the per-tab listener
+        // uses on first load.
+        for (const tab of win.tabs?.tabList ?? []) {
+          const wc = tab?.webContents
+          if (!wc || wc.isDestroyed?.()) continue
+          const url = wc.getURL() || ''
+          if (url.includes('/new-tab.html')) injectNewTabTheme(wc, colors)
+        }
+      }
+    }
+    this.bus.on((evt) => {
+      if (evt.type !== 'settings.updated') return
+      if (!evt.keys.some((k) => k === 'surface_hue' || k === 'accent_color')) return
+      applyThemeToShell()
     })
 
     // Serve the built graph UI from the API host so Ctrl+G opens a single
@@ -1956,17 +2189,31 @@ class Browser {
       // gets `parent_visit_id` = original page — the graph edge from
       // "the page you queued this from" → "the active visit now" stays
       // intact across promote.
+      //
+      // `forceNew: true` is critical here. Without it, openVisit's
+      // dedupe-by-URL + single-instance-by-domain logic would silently
+      // FOCUS an existing tab on the same URL or domain — and we'd
+      // then dequeue the queue marker on a tab the user never asked us
+      // to surface. Net effect: queue item vanishes, no new view.
+      // Promotion always means "open a fresh visit"; the user
+      // explicitly deferred this page to look at later.
       const result = await ctrl.openVisit(row.canonical_url, {
         parentVisitId: row.parent_visit_id ?? null,
         parentKind: row.parent_kind ?? 'spawn',
+        forceNew: true,
       })
-      self.visitRepo.dequeueVisit(queuedVisitId)
-      self.bus.emit({
-        type: 'visit.promoted',
-        queuedVisitId,
-        visitId: result.visitId,
-        at: Date.now(),
-      })
+      // Only mark the queue row dequeued if we actually opened
+      // something. If openVisit failed (URL untrackable, tab creation
+      // threw), preserve the queue marker so the user can retry.
+      if (result.visitId) {
+        self.visitRepo.dequeueVisit(queuedVisitId)
+        self.bus.emit({
+          type: 'visit.promoted',
+          queuedVisitId,
+          visitId: result.visitId,
+          at: Date.now(),
+        })
+      }
       return result
     }
 
@@ -2093,6 +2340,16 @@ class Browser {
       const sel = win.tabs.selected
       if (sel && typeof sel.setExtraTopOffset === 'function') {
         sel.setExtraTopOffset(height)
+      }
+      // Graph overlay open ↔ urlbar-space height > 0. While the user
+      // is in the graph view we hide the underlying page's title so
+      // the window chrome reads as "cool" instead of misleadingly
+      // advertising a tab they navigated away from. On close we
+      // re-stamp the title from the current tab.
+      const nextSuppressed = height > 0
+      if (win.window.coolTitleSuppressed !== nextSuppressed) {
+        win.window.coolTitleSuppressed = nextSuppressed
+        win._restampWindowTitle?.()
       }
     })
 
@@ -2855,12 +3112,12 @@ class Browser {
         height: 720,
         frame: false,
         icon: PATHS.ICON,
-        backgroundColor: '#0d0d14',
+        backgroundColor: this._currentThemeColors().bg,
         titleBarStyle: 'hidden',
         titleBarOverlay: {
           height: 31,
-          color: '#0d0d14',
-          symbolColor: '#d8d8e6',
+          color: this._currentThemeColors().bg,
+          symbolColor: this._currentThemeColors().text,
         },
         webPreferences: {
           sandbox: true,

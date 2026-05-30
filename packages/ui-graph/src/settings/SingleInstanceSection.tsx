@@ -91,7 +91,7 @@ export function SingleInstanceSection({ api }: Props) {
         }}
       >
         <input type="checkbox" checked={enabled} onChange={toggle} />
-        <span style={{ fontSize: 13, color: '#d8d8e6', fontWeight: 600 }}>
+        <span style={{ fontSize: 13, color: 'var(--cool-text, #d8d8e6)', fontWeight: 600 }}>
           Enforce single-instance views per domain
         </span>
       </label>
@@ -117,7 +117,7 @@ export function SingleInstanceSection({ api }: Props) {
             flex: 1,
             padding: '6px 10px',
             background: 'var(--cool-bg, #0d0d14)',
-            color: '#d8d8e6',
+            color: 'var(--cool-text, #d8d8e6)',
             border: '1px solid var(--cool-border-strong, #2c2c52)',
             borderRadius: 6,
             fontSize: 12,
@@ -163,7 +163,7 @@ export function SingleInstanceSection({ api }: Props) {
                 flex: 1,
                 fontSize: 12,
                 fontFamily: 'Consolas, "Courier New", monospace',
-                color: '#d8d8e6',
+                color: 'var(--cool-text, #d8d8e6)',
               }}
             >
               {host}
@@ -191,7 +191,16 @@ export function SingleInstanceSection({ api }: Props) {
 
 function Muted({ children }: { children: React.ReactNode }) {
   return (
-    <div style={{ color: '#7a7a99', fontSize: 12, lineHeight: 1.5, marginTop: 4 }}>{children}</div>
+    <div
+      style={{
+        color: 'var(--cool-text-dim, #7a7a99)',
+        fontSize: 12,
+        lineHeight: 1.5,
+        marginTop: 4,
+      }}
+    >
+      {children}
+    </div>
   )
 }
 
@@ -201,7 +210,7 @@ function SectionLabel({ children }: { children: React.ReactNode }) {
       style={{
         fontSize: 10,
         fontWeight: 700,
-        color: '#7a7a99',
+        color: 'var(--cool-text-dim, #7a7a99)',
         textTransform: 'uppercase',
         letterSpacing: 0.7,
         marginTop: 18,

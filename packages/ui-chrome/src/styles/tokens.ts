@@ -16,9 +16,12 @@ export const tokens = {
   accent: 'var(--cool-accent, #7c7cff)',
   accentGlow: 'var(--cool-accent, #9d7cff)',
   cyan: '#7ce8ff',
-  text: '#d8d8e6',
-  textMuted: '#a0a0c0',
-  textDim: '#7a7a99',
+  // Text colors derive from the user's surface_hue (set in useAccent)
+  // so a non-blue theme doesn't leave text floating in blue-grey.
+  text: 'var(--cool-text, #d8d8e6)',
+  textMuted: 'var(--cool-text-muted, #a0a0c0)',
+  textDim: 'var(--cool-text-dim, #7a7a99)',
+  textFaint: 'var(--cool-text-faint, #5a5a8a)',
   danger: '#ff7c8a',
   radius: 8,
   radiusSm: 4,

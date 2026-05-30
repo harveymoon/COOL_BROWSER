@@ -65,12 +65,15 @@ export function Legend({
           position: 'absolute',
           bottom: 16,
           left: 16,
+          // Above the active-ring overlay SVG (zIndex 50) and the sigma
+          // canvas — otherwise sigma eats the click and you can't reopen.
+          zIndex: 60,
           padding: '5px 11px',
           background: 'rgba(20, 20, 34, 0.92)',
           backdropFilter: 'blur(6px)',
           border: '1px solid var(--cool-border, #20203a)',
           borderRadius: 999,
-          color: '#d8d8e6',
+          color: 'var(--cool-text, #d8d8e6)',
           fontSize: 11,
           cursor: 'pointer',
           display: 'inline-flex',
@@ -93,12 +96,16 @@ export function Legend({
         position: 'absolute',
         bottom: 16,
         left: 16,
+        // Above the active-ring overlay SVG (zIndex 50) and the sigma
+        // canvas so node draws don't paint over the legend AND clicks on
+        // the minimize button aren't swallowed by sigma.
+        zIndex: 60,
         background: 'rgba(20, 20, 34, 0.92)',
         backdropFilter: 'blur(6px)',
         border: '1px solid var(--cool-border, #20203a)',
         borderRadius: 8,
         fontSize: 11,
-        color: '#d8d8e6',
+        color: 'var(--cool-text, #d8d8e6)',
         minWidth: 240,
         boxShadow: '0 10px 30px rgba(0, 0, 0, 0.5)',
       }}
@@ -115,7 +122,9 @@ export function Legend({
         <span style={{ color: 'var(--cool-accent, #7c7cff)', fontWeight: 700, fontSize: 12 }}>
           ?
         </span>
-        <span style={{ fontWeight: 600, color: '#d8d8e6', fontSize: 11.5 }}>Key</span>
+        <span style={{ fontWeight: 600, color: 'var(--cool-text, #d8d8e6)', fontSize: 11.5 }}>
+          Key
+        </span>
         <span style={{ flex: 1 }} />
         <button
           onClick={() => setOpen(false)}
@@ -123,7 +132,7 @@ export function Legend({
           style={{
             background: 'transparent',
             border: 'none',
-            color: '#a0a0c0',
+            color: 'var(--cool-text-muted, #a0a0c0)',
             cursor: 'pointer',
             fontSize: 13,
             padding: '0 4px',
@@ -150,7 +159,7 @@ export function Legend({
         )}
 
         <Divider />
-        <div style={{ color: '#7a7a99', fontSize: 10 }}>
+        <div style={{ color: 'var(--cool-text-dim, #7a7a99)', fontSize: 10 }}>
           {nodeCount} nodes · {edgeCount} edges
         </div>
       </div>
@@ -164,7 +173,7 @@ function SectionLabel({ children }: { children: React.ReactNode }) {
       style={{
         fontWeight: 600,
         fontSize: 10,
-        color: '#a0a0c0',
+        color: 'var(--cool-text-muted, #a0a0c0)',
         textTransform: 'uppercase',
         letterSpacing: 0.6,
         marginBottom: 6,

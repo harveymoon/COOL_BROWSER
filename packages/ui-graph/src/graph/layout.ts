@@ -124,7 +124,7 @@ export function applySessionPathLayout(
       x: -X_STEP * 1.4,
       y: -cumulativeY * Y_STEP,
       size: 2.5,
-      color: '#5a5a8a',
+      color: 'var(--cool-text-faint, #5a5a8a)',
       isSessionMarker: true,
     })
 

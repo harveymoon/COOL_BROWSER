@@ -256,7 +256,12 @@ export function ToolbarSection({ api }: Props) {
         {/* Spacer text on the left so the strip reads as "this is the right side". */}
         {strip.length === 0 && (
           <span
-            style={{ color: '#5a5a8a', fontSize: 11, fontStyle: 'italic', marginRight: 'auto' }}
+            style={{
+              color: 'var(--cool-text-faint, #5a5a8a)',
+              fontSize: 11,
+              fontStyle: 'italic',
+              marginRight: 'auto',
+            }}
           >
             (empty — drag from below)
           </span>
@@ -320,7 +325,13 @@ export function ToolbarSection({ api }: Props) {
             }}
           >
             {tray.length === 0 ? (
-              <span style={{ color: '#5a5a8a', fontSize: 11, fontStyle: 'italic' }}>
+              <span
+                style={{
+                  color: 'var(--cool-text-faint, #5a5a8a)',
+                  fontSize: 11,
+                  fontStyle: 'italic',
+                }}
+              >
                 Drop chips here — they'll live inside the ⋮ dropdown
               </span>
             ) : (
@@ -694,7 +705,11 @@ function DividerIcon() {
 }
 
 function Muted({ children }: { children: React.ReactNode }) {
-  return <div style={{ color: '#7a7a99', fontSize: 12, lineHeight: 1.5 }}>{children}</div>
+  return (
+    <div style={{ color: 'var(--cool-text-dim, #7a7a99)', fontSize: 12, lineHeight: 1.5 }}>
+      {children}
+    </div>
+  )
 }
 
 function SectionLabel({ children, inline }: { children: React.ReactNode; inline?: boolean }) {
@@ -703,7 +718,7 @@ function SectionLabel({ children, inline }: { children: React.ReactNode; inline?
       style={{
         fontSize: 10,
         fontWeight: 700,
-        color: '#7a7a99',
+        color: 'var(--cool-text-dim, #7a7a99)',
         textTransform: 'uppercase',
         letterSpacing: 0.7,
         marginTop: inline ? 0 : 14,
@@ -719,7 +734,7 @@ const smallBtn: React.CSSProperties = {
   background: 'transparent',
   border: '1px solid var(--cool-border-strong, #2c2c52)',
   borderRadius: 4,
-  color: '#a0a0c0',
+  color: 'var(--cool-text-muted, #a0a0c0)',
   fontSize: 11,
   cursor: 'pointer',
 }

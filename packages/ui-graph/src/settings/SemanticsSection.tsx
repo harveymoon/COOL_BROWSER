@@ -92,7 +92,7 @@ export function SemanticsSection({ api }: Props) {
           gridTemplateColumns: '1fr 1fr',
           gap: 10,
           fontSize: 12,
-          color: '#a0a0c0',
+          color: 'var(--cool-text-muted, #a0a0c0)',
         }}
       >
         <StatRow label="Model" value="Xenova/all-MiniLM-L6-v2" />
@@ -143,11 +143,12 @@ export function SemanticsSection({ api }: Props) {
                   background: 'var(--cool-active, #26264d)',
                   border: '1px solid var(--cool-border-strong, #2c2c52)',
                   borderRadius: 999,
-                  color: '#d8d8e6',
+                  color: 'var(--cool-text, #d8d8e6)',
                   fontSize: 11,
                 }}
               >
-                {t.label || '(unlabeled)'} <span style={{ color: '#7a7a99' }}>· {t.count}</span>
+                {t.label || '(unlabeled)'}{' '}
+                <span style={{ color: 'var(--cool-text-dim, #7a7a99)' }}>· {t.count}</span>
               </span>
             ))}
           </div>
@@ -193,7 +194,11 @@ function Row({ children }: { children: React.ReactNode }) {
 }
 
 function Muted({ children }: { children: React.ReactNode }) {
-  return <div style={{ color: '#7a7a99', fontSize: 12, lineHeight: 1.5 }}>{children}</div>
+  return (
+    <div style={{ color: 'var(--cool-text-dim, #7a7a99)', fontSize: 12, lineHeight: 1.5 }}>
+      {children}
+    </div>
+  )
 }
 
 function SectionLabel({ children }: { children: React.ReactNode }) {
@@ -201,7 +206,7 @@ function SectionLabel({ children }: { children: React.ReactNode }) {
     <div
       style={{
         fontSize: 10,
-        color: '#7a7a99',
+        color: 'var(--cool-text-dim, #7a7a99)',
         textTransform: 'uppercase',
         letterSpacing: 0.6,
         marginBottom: 6,
@@ -218,14 +223,21 @@ function StatRow({ label, value }: { label: string; value: string }) {
       <div
         style={{
           fontSize: 10,
-          color: '#7a7a99',
+          color: 'var(--cool-text-dim, #7a7a99)',
           textTransform: 'uppercase',
           letterSpacing: 0.5,
         }}
       >
         {label}
       </div>
-      <div style={{ fontSize: 12.5, color: '#d8d8e6', marginTop: 2, wordBreak: 'break-word' }}>
+      <div
+        style={{
+          fontSize: 12.5,
+          color: 'var(--cool-text, #d8d8e6)',
+          marginTop: 2,
+          wordBreak: 'break-word',
+        }}
+      >
         {value}
       </div>
     </div>
@@ -235,7 +247,7 @@ function StatRow({ label, value }: { label: string; value: string }) {
 const btn: React.CSSProperties = {
   padding: '6px 12px',
   background: 'var(--cool-active, #26264d)',
-  color: '#d8d8e6',
+  color: 'var(--cool-text, #d8d8e6)',
   border: '1px solid var(--cool-border-strong, #2c2c52)',
   borderRadius: 6,
   fontSize: 12,
@@ -245,7 +257,7 @@ const btn: React.CSSProperties = {
 const input: React.CSSProperties = {
   padding: '5px 8px',
   background: 'var(--cool-bg, #0d0d14)',
-  color: '#d8d8e6',
+  color: 'var(--cool-text, #d8d8e6)',
   border: '1px solid var(--cool-border-strong, #2c2c52)',
   borderRadius: 6,
   fontSize: 12,

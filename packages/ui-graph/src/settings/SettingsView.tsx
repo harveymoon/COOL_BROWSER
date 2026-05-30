@@ -6,6 +6,7 @@ import { DownloadsSection } from './DownloadsSection'
 import { ToolbarSection } from './ToolbarSection'
 import { SingleInstanceSection } from './SingleInstanceSection'
 import { AdBlockSection } from './AdBlockSection'
+import { ConsolidationsSection } from './ConsolidationsSection'
 import { THEME_PRESETS, findActivePreset } from './themes'
 
 interface Props {
@@ -22,6 +23,7 @@ type TabId =
   | 'single-instance'
   | 'ad-block'
   | 'exclusions'
+  | 'consolidations'
   | 'database'
   | 'api'
   | 'about'
@@ -51,6 +53,7 @@ export function SettingsView({ api }: Props) {
         t === 'single-instance' ||
         t === 'ad-block' ||
         t === 'exclusions' ||
+        t === 'consolidations' ||
         t === 'database' ||
         t === 'api' ||
         t === 'about'
@@ -176,6 +179,26 @@ export function SettingsView({ api }: Props) {
     reload()
   }, [reload])
 
+  // Esc closes the settings overlay. Same exit path as the × button —
+  // ask the parent chrome to dismiss the iframe.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      const t = e.target as HTMLElement | null
+      const tag = t?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || t?.isContentEditable) return
+      e.preventDefault()
+      try {
+        window.parent?.postMessage({ type: 'cool:close-overlay' }, '*')
+      } catch {
+        /* no parent */
+      }
+      location.hash = ''
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
   const addExclusion = async (e: FormEvent) => {
     e.preventDefault()
     const pattern = newPattern.trim()
@@ -216,6 +239,7 @@ export function SettingsView({ api }: Props) {
     { id: 'single-instance', label: 'Single-instance' },
     { id: 'ad-block', label: 'Ad block' },
     { id: 'exclusions', label: 'Exclusions', count: exclusions.length },
+    { id: 'consolidations', label: 'URL consolidations' },
     { id: 'database', label: 'Database' },
     { id: 'api', label: 'Local API' },
     { id: 'about', label: 'About' },
@@ -223,12 +247,55 @@ export function SettingsView({ api }: Props) {
 
   return (
     <div style={pageStyle}>
+      <button
+        onClick={() => {
+          try {
+            window.parent?.postMessage({ type: 'cool:close-overlay' }, '*')
+          } catch {
+            /* no parent */
+          }
+          location.hash = ''
+        }}
+        title="Close settings (Esc)"
+        aria-label="Close settings"
+        style={{
+          position: 'absolute',
+          top: 14,
+          right: 14,
+          width: 28,
+          height: 28,
+          borderRadius: 999,
+          background: 'rgba(20, 20, 34, 0.85)',
+          border: '1px solid var(--cool-border, #20203a)',
+          color: 'var(--cool-text-muted, #a0a0c0)',
+          fontSize: 16,
+          lineHeight: 1,
+          cursor: 'pointer',
+          display: 'inline-flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          padding: 0,
+          zIndex: 10,
+        }}
+        onMouseEnter={(e) => {
+          e.currentTarget.style.color = '#fff'
+          e.currentTarget.style.borderColor = 'var(--cool-accent, #7c7cff)'
+        }}
+        onMouseLeave={(e) => {
+          e.currentTarget.style.color = 'var(--cool-text-muted, #a0a0c0)'
+          e.currentTarget.style.borderColor = 'var(--cool-border, #20203a)'
+        }}
+      >
+        ×
+      </button>
       <div style={twoPaneStyle}>
         {/* Sidebar — tab list */}
         <nav style={sidebarStyle}>
           <header style={{ padding: '20px 16px 14px' }}>
             <h1 style={{ margin: 0, fontSize: 18, fontWeight: 600 }}>Settings</h1>
-            <div style={{ color: '#7a7a99', fontSize: 11, marginTop: 2 }}>cool_browser</div>
+            <div style={{ color: 'var(--cool-text-dim, #7a7a99)', fontSize: 11, marginTop: 2 }}>
+              cool_browser
+            </div>
           </header>
           {tabs.map((t) => {
             const isActive = activeTab === t.id
@@ -243,7 +310,7 @@ export function SettingsView({ api }: Props) {
                   width: '100%',
                   padding: '8px 16px',
                   background: isActive ? 'var(--cool-active, #26264d)' : 'transparent',
-                  color: isActive ? '#fff' : '#a0a0c0',
+                  color: isActive ? '#fff' : 'var(--cool-text-muted, #a0a0c0)',
                   border: 'none',
                   borderLeft:
                     '3px solid ' + (isActive ? 'var(--cool-accent, #7c7cff)' : 'transparent'),
@@ -264,7 +331,7 @@ export function SettingsView({ api }: Props) {
                   <span
                     style={{
                       fontSize: 10,
-                      color: '#7a7a99',
+                      color: 'var(--cool-text-dim, #7a7a99)',
                       background: 'var(--cool-surface-muted, #0f0f1a)',
                       borderRadius: 999,
                       padding: '1px 7px',
@@ -405,7 +472,7 @@ export function SettingsView({ api }: Props) {
                 <code style={inlineCode}>{settings?.accent_color ?? '#7c7cff'}</code>
                 <button
                   onClick={() => updateAccent('#7c7cff')}
-                  style={{ ...smallBtn, color: '#7a7a99' }}
+                  style={{ ...smallBtn, color: 'var(--cool-text-dim, #7a7a99)' }}
                   title="Reset to default"
                 >
                   Reset
@@ -423,7 +490,7 @@ export function SettingsView({ api }: Props) {
                 <code style={inlineCode}>{settings?.surface_hue ?? '#20203a'}</code>
                 <button
                   onClick={() => updateSurface('#20203a')}
-                  style={{ ...smallBtn, color: '#7a7a99' }}
+                  style={{ ...smallBtn, color: 'var(--cool-text-dim, #7a7a99)' }}
                   title="Reset to default"
                 >
                   Reset
@@ -479,7 +546,7 @@ export function SettingsView({ api }: Props) {
                     Copy
                   </button>
                 </div>
-                <div style={{ color: '#7a7a99', fontSize: 11, marginTop: 6 }}>
+                <div style={{ color: 'var(--cool-text-dim, #7a7a99)', fontSize: 11, marginTop: 6 }}>
                   Pass this as <code style={inlineCode}>Authorization: Bearer &lt;token&gt;</code>{' '}
                   or <code style={inlineCode}>?token=&lt;token&gt;</code> for WebSockets.
                 </div>
@@ -538,7 +605,7 @@ export function SettingsView({ api }: Props) {
                             <div
                               style={{
                                 fontSize: 12,
-                                color: '#d8d8e6',
+                                color: 'var(--cool-text, #d8d8e6)',
                                 fontWeight: 600,
                                 overflow: 'hidden',
                                 textOverflow: 'ellipsis',
@@ -547,7 +614,7 @@ export function SettingsView({ api }: Props) {
                             >
                               {e.name}
                             </div>
-                            <div style={{ fontSize: 10.5, color: '#7a7a99' }}>
+                            <div style={{ fontSize: 10.5, color: 'var(--cool-text-dim, #7a7a99)' }}>
                               v{e.version} ·{' '}
                               <code style={{ ...inlineCode, fontSize: 10 }}>{e.id}</code>
                             </div>
@@ -557,7 +624,9 @@ export function SettingsView({ api }: Props) {
                             title={e.enabled ? 'Disable extension' : 'Enable extension'}
                             style={{
                               ...smallBtn,
-                              color: e.enabled ? '#d8d8e6' : '#7a7a99',
+                              color: e.enabled
+                                ? 'var(--cool-text, #d8d8e6)'
+                                : 'var(--cool-text-dim, #7a7a99)',
                               borderColor: e.enabled
                                 ? 'var(--cool-accent, #7c7cff)'
                                 : 'var(--cool-border, #20203a)',
@@ -575,7 +644,9 @@ export function SettingsView({ api }: Props) {
                               }
                               style={{
                                 ...smallBtn,
-                                color: isHidden ? '#7a7a99' : '#d8d8e6',
+                                color: isHidden
+                                  ? 'var(--cool-text-dim, #7a7a99)'
+                                  : 'var(--cool-text, #d8d8e6)',
                               }}
                             >
                               {isHidden ? '◌ Hidden' : '◉ Pinned'}
@@ -688,7 +759,7 @@ export function SettingsView({ api }: Props) {
                         padding: '2px 6px',
                         borderRadius: 10,
                         background: ex.kind === 'regex' ? '#3a3a66' : 'var(--cool-active, #26264d)',
-                        color: '#a0a0c0',
+                        color: 'var(--cool-text-muted, #a0a0c0)',
                         minWidth: 50,
                         textAlign: 'center',
                       }}
@@ -697,7 +768,9 @@ export function SettingsView({ api }: Props) {
                     </span>
                     <code style={{ ...inlineCode, flex: 1, fontSize: 12 }}>{ex.pattern}</code>
                     {ex.reason && (
-                      <span style={{ color: '#7a7a99', fontSize: 11 }}>{ex.reason}</span>
+                      <span style={{ color: 'var(--cool-text-dim, #7a7a99)', fontSize: 11 }}>
+                        {ex.reason}
+                      </span>
                     )}
                     <button
                       onClick={() => removeExclusion(ex.id)}
@@ -712,10 +785,16 @@ export function SettingsView({ api }: Props) {
             </Section>
           )}
 
+          {activeTab === 'consolidations' && (
+            <Section title="URL consolidations">
+              <ConsolidationsSection api={api} />
+            </Section>
+          )}
+
           {activeTab === 'about' && (
             <Section title="About">
               <Muted>cool_browser — a graph-native browser. Visits, not tabs.</Muted>
-              <div style={{ marginTop: 8, fontSize: 12, color: '#7a7a99' }}>
+              <div style={{ marginTop: 8, fontSize: 12, color: 'var(--cool-text-dim, #7a7a99)' }}>
                 <a
                   href="#"
                   onClick={(e) => {
@@ -747,7 +826,7 @@ function Section({ title, children }: { title: string; children: React.ReactNode
         style={{
           fontSize: 11,
           fontWeight: 700,
-          color: '#7a7a99',
+          color: 'var(--cool-text-dim, #7a7a99)',
           textTransform: 'uppercase',
           letterSpacing: 0.8,
           margin: '0 0 10px',
@@ -777,7 +856,7 @@ function Stat({ label, value }: { label: string; value: string }) {
 }
 
 function Muted({ children }: { children: React.ReactNode }) {
-  return <div style={{ color: '#7a7a99', fontSize: 12 }}>{children}</div>
+  return <div style={{ color: 'var(--cool-text-dim, #7a7a99)', fontSize: 12 }}>{children}</div>
 }
 
 function formatDuration(ms: number): string {
@@ -791,7 +870,7 @@ const pageStyle: React.CSSProperties = {
   position: 'absolute',
   inset: 0,
   background: 'var(--cool-bg, #0d0d14)',
-  color: '#d8d8e6',
+  color: 'var(--cool-text, #d8d8e6)',
   fontFamily: '-apple-system, "Segoe UI", system-ui, sans-serif',
   overflow: 'hidden',
 }
@@ -832,7 +911,7 @@ const inputStyle: React.CSSProperties = {
   flex: 1,
   padding: '6px 10px',
   background: 'var(--cool-bg, #0d0d14)',
-  color: '#d8d8e6',
+  color: 'var(--cool-text, #d8d8e6)',
   border: '1px solid var(--cool-border-strong, #2c2c52)',
   borderRadius: 6,
   fontSize: 12,
@@ -855,7 +934,7 @@ const smallBtn: React.CSSProperties = {
   background: 'transparent',
   border: '1px solid var(--cool-border-strong, #2c2c52)',
   borderRadius: 4,
-  color: '#a0a0c0',
+  color: 'var(--cool-text-muted, #a0a0c0)',
   fontSize: 11,
   cursor: 'pointer',
 }
@@ -868,7 +947,7 @@ const codeStyle: React.CSSProperties = {
   borderRadius: 4,
   fontFamily: 'Consolas, "Courier New", monospace',
   fontSize: 11,
-  color: '#d8d8e6',
+  color: 'var(--cool-text, #d8d8e6)',
 }
 
 const inlineCode: React.CSSProperties = {
@@ -877,7 +956,7 @@ const inlineCode: React.CSSProperties = {
   borderRadius: 3,
   fontFamily: 'Consolas, "Courier New", monospace',
   fontSize: 11,
-  color: '#d8d8e6',
+  color: 'var(--cool-text, #d8d8e6)',
 }
 
 const colorPickerStyle: React.CSSProperties = {
@@ -893,7 +972,7 @@ const colorPickerStyle: React.CSSProperties = {
 const mutedLabel: React.CSSProperties = {
   fontSize: 10,
   fontWeight: 600,
-  color: '#7a7a99',
+  color: 'var(--cool-text-dim, #7a7a99)',
   textTransform: 'uppercase',
   letterSpacing: 0.5,
   display: 'block',

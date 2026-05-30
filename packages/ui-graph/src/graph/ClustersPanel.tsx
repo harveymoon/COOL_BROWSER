@@ -70,6 +70,7 @@ export function ClustersPanel({ api, filters, onChange }: Props) {
     if (c.colorBy !== DEFAULT_CLUSTERS.colorBy) n++
     if (c.heatmap !== DEFAULT_CLUSTERS.heatmap) n++
     if (c.showSemanticEdges !== DEFAULT_CLUSTERS.showSemanticEdges) n++
+    if (!filters.showEdges) n++
     return n
   })()
 
@@ -89,7 +90,9 @@ export function ClustersPanel({ api, filters, onChange }: Props) {
   return (
     <div style={panelStyle}>
       <div style={panelHeader}>
-        <span style={{ fontWeight: 700, fontSize: 12, color: '#d8d8e6' }}>Clusters</span>
+        <span style={{ fontWeight: 700, fontSize: 12, color: 'var(--cool-text, #d8d8e6)' }}>
+          Clusters
+        </span>
         <span style={{ flex: 1 }} />
         <button onClick={() => setExpanded(false)} style={collapseBtn} title="Collapse">
           ×
@@ -153,8 +156,21 @@ export function ClustersPanel({ api, filters, onChange }: Props) {
         />
       )}
 
-      <SectionLabel>Similarity edges</SectionLabel>
+      <SectionLabel>Edges</SectionLabel>
       <label style={toggleLabel}>
+        <input
+          type="checkbox"
+          checked={filters.showEdges}
+          onChange={(e) => onChange({ ...filters, showEdges: e.target.checked })}
+        />
+        <span>Show navigation / spawn / search edges</span>
+      </label>
+      <Muted>
+        Off frees nodes from link springs so domain / tag / topic centroid pulls dominate the layout
+        — clusters separate more cleanly.
+      </Muted>
+
+      <label style={{ ...toggleLabel, marginTop: 10 }}>
         <input
           type="checkbox"
           checked={c.showSemanticEdges}
@@ -176,40 +192,56 @@ export function ClustersPanel({ api, filters, onChange }: Props) {
 
       <SectionLabel>Presets</SectionLabel>
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
-        <button onClick={() => set({ ...DEFAULT_CLUSTERS })} style={presetBtn}>
+        <button
+          onClick={() =>
+            onChange({ ...filters, clusters: { ...DEFAULT_CLUSTERS }, showEdges: true })
+          }
+          style={presetBtn}
+        >
           Reset
         </button>
         <button
           onClick={() =>
-            set({
-              domainStrength: 1,
-              tagStrength: 1,
-              topicStrength: 0,
-              colorBy: 'domain',
-              heatmap: false,
-              showSemanticEdges: false,
+            onChange({
+              ...filters,
+              showEdges: true,
+              clusters: {
+                ...c,
+                domainStrength: 1,
+                tagStrength: 1,
+                topicStrength: 0,
+                colorBy: 'domain',
+                heatmap: false,
+                showSemanticEdges: false,
+              },
             })
           }
           style={presetBtn}
-          title="Domain wheel, no topic effects"
+          title="Domain wheel, no topic effects, edges on"
         >
           Pure constellation
         </button>
         <button
           onClick={() =>
-            set({
-              domainStrength: 0,
-              tagStrength: 0,
-              topicStrength: 1,
-              colorBy: 'topic',
-              heatmap: true,
-              heatmapColorBy: 'topic',
-              showSemanticEdges: true,
+            onChange({
+              ...filters,
+              // Hiding nav edges lets topic centroids dominate cleanly.
+              showEdges: false,
+              clusters: {
+                ...c,
+                domainStrength: 0,
+                tagStrength: 0,
+                topicStrength: 1,
+                colorBy: 'topic',
+                heatmap: true,
+                heatmapColorBy: 'topic',
+                showSemanticEdges: true,
+              },
             })
           }
           style={presetBtn}
           disabled={!semanticsEnabled || !indexedAtLeastSome}
-          title="Topics dominate layout + color + heatmap"
+          title="Topics dominate layout + color + heatmap; nav edges off"
         >
           View topics only
         </button>
@@ -266,14 +298,17 @@ function Slider({
         flexDirection: 'column',
         gap: 2,
         fontSize: 11,
-        color: disabled ? '#5a5a8a' : '#a0a0c0',
+        color: disabled ? 'var(--cool-text-faint, #5a5a8a)' : 'var(--cool-text-muted, #a0a0c0)',
         marginTop: 6,
         opacity: disabled ? 0.6 : 1,
       }}
       title={disabled ? disabledHint : undefined}
     >
       <span>
-        {label} {!disabled && <span style={{ color: '#7a7a99' }}>· {value.toFixed(2)}</span>}
+        {label}{' '}
+        {!disabled && (
+          <span style={{ color: 'var(--cool-text-dim, #7a7a99)' }}>· {value.toFixed(2)}</span>
+        )}
       </span>
       <input
         type="range"
@@ -311,7 +346,11 @@ function ChipGroup<T extends string>({
             style={{
               padding: '3px 9px',
               background: active ? 'var(--cool-active, #26264d)' : 'transparent',
-              color: active ? '#fff' : o.disabled ? '#5a5a8a' : '#a0a0c0',
+              color: active
+                ? '#fff'
+                : o.disabled
+                  ? 'var(--cool-text-faint, #5a5a8a)'
+                  : 'var(--cool-text-muted, #a0a0c0)',
               border: `1px solid ${active ? 'var(--cool-accent, #7c7cff)' : 'var(--cool-border, #20203a)'}`,
               borderRadius: 12,
               fontSize: 11,
@@ -331,7 +370,7 @@ function Muted({ children, style }: { children: React.ReactNode; style?: React.C
   return (
     <div
       style={{
-        color: '#7a7a99',
+        color: 'var(--cool-text-dim, #7a7a99)',
         fontSize: 10.5,
         lineHeight: 1.45,
         marginTop: 4,
@@ -349,7 +388,7 @@ function SectionLabel({ children }: { children: React.ReactNode }) {
       style={{
         fontSize: 9.5,
         fontWeight: 700,
-        color: '#7a7a99',
+        color: 'var(--cool-text-dim, #7a7a99)',
         textTransform: 'uppercase',
         letterSpacing: 0.6,
         marginTop: 14,
@@ -369,7 +408,7 @@ const pillStyle: React.CSSProperties = {
   backdropFilter: 'blur(6px)',
   border: '1px solid var(--cool-border, #20203a)',
   borderRadius: 999,
-  color: '#a0a0c0',
+  color: 'var(--cool-text-muted, #a0a0c0)',
   fontSize: 11.5,
   cursor: 'pointer',
   boxShadow: '0 6px 18px rgba(0,0,0,0.4)',
@@ -397,7 +436,7 @@ const panelStyle: React.CSSProperties = {
   border: '1px solid var(--cool-border, #20203a)',
   borderRadius: 8,
   boxShadow: '0 12px 32px rgba(0,0,0,0.55)',
-  color: '#d8d8e6',
+  color: 'var(--cool-text, #d8d8e6)',
   fontSize: 12,
 }
 
@@ -414,7 +453,7 @@ const collapseBtn: React.CSSProperties = {
   borderRadius: 999,
   border: '1px solid var(--cool-border, #20203a)',
   background: 'transparent',
-  color: '#a0a0c0',
+  color: 'var(--cool-text-muted, #a0a0c0)',
   cursor: 'pointer',
   fontSize: 13,
   padding: 0,
@@ -425,7 +464,7 @@ const toggleLabel: React.CSSProperties = {
   alignItems: 'center',
   gap: 8,
   fontSize: 11,
-  color: '#d8d8e6',
+  color: 'var(--cool-text, #d8d8e6)',
   cursor: 'pointer',
   marginTop: 6,
 }
@@ -435,7 +474,7 @@ const presetBtn: React.CSSProperties = {
   background: 'transparent',
   border: '1px solid var(--cool-border-strong, #2c2c52)',
   borderRadius: 999,
-  color: '#a0a0c0',
+  color: 'var(--cool-text-muted, #a0a0c0)',
   fontSize: 11,
   cursor: 'pointer',
 }

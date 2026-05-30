@@ -21,7 +21,7 @@ export function LensPicker({ active, onChange }: { active: Lens; onChange: (lens
                 '1px solid ' +
                 (isActive ? 'var(--cool-accent, #7c7cff)' : 'var(--cool-border, #20203a)'),
               background: isActive ? 'var(--cool-active, #26264d)' : 'transparent',
-              color: isActive ? '#fff' : '#a0a0c0',
+              color: isActive ? '#fff' : 'var(--cool-text-muted, #a0a0c0)',
               cursor: 'pointer',
               fontSize: 12,
             }}
@@ -51,7 +51,7 @@ function LensTooltip({ lens }: { lens: Lens }) {
         borderRadius: 8,
         padding: '8px 12px',
         fontSize: 11.5,
-        color: '#d8d8e6',
+        color: 'var(--cool-text, #d8d8e6)',
         boxShadow: '0 10px 30px rgba(0,0,0,0.5)',
         pointerEvents: 'none',
         lineHeight: 1.45,

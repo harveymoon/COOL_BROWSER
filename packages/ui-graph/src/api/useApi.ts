@@ -106,6 +106,10 @@ export interface ApiSettings {
   ad_block_total: string
   /** Epoch ms when the user first enabled the blocker. */
   ad_block_since: string
+  /** Comma-separated hostnames where every URL collapses to origin.
+   * Layered ON TOP of the built-in BUILTIN_COLLAPSE_HOSTS list in
+   * core/canonical.ts (calendar.google.com, accounts.google.com). */
+  canonical_collapse_hosts: string
 }
 
 export interface ApiSemanticsTopic {

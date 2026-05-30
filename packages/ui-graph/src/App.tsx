@@ -105,13 +105,13 @@ export function App() {
             e.preventDefault()
             location.hash = ''
           }}
-          style={{ fontWeight: 600, color: '#d8d8e6', textDecoration: 'none' }}
+          style={{ fontWeight: 600, color: 'var(--cool-text, #d8d8e6)', textDecoration: 'none' }}
         >
           cool
         </a>
         {route === 'graph' && <LensPicker active={lens} onChange={setLens} />}
         <span style={{ flex: 1 }} />
-        <span style={{ color: '#7a7a99', fontSize: 11 }}>{status}</span>
+        <span style={{ color: 'var(--cool-text-dim, #7a7a99)', fontSize: 11 }}>{status}</span>
         <a
           href={route === 'settings' ? '#' : '#/settings'}
           title={route === 'settings' ? 'Back to graph' : 'Settings'}
@@ -120,7 +120,10 @@ export function App() {
             location.hash = route === 'settings' ? '' : '/settings'
           }}
           style={{
-            color: route === 'settings' ? 'var(--cool-accent, #9d7cff)' : '#a0a0c0',
+            color:
+              route === 'settings'
+                ? 'var(--cool-accent, #9d7cff)'
+                : 'var(--cool-text-muted, #a0a0c0)',
             textDecoration: 'none',
             fontSize: 16,
             padding: '2px 6px',

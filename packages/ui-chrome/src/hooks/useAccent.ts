@@ -89,6 +89,21 @@ function applyTheme(accent: string | null, surfaceHue: string | null): void {
       root.style.setProperty('--cool-border-strong', ladder.borderStrong)
       root.style.setProperty('--cool-hover', ladder.hover)
       root.style.setProperty('--cool-active', ladder.active)
+      // Derive the 4-step text ladder from the same hue but at very
+      // low saturation so text reads as a neutral tint of the theme
+      // instead of staying stubbornly blue when the user picks a red /
+      // green / etc surface. Lightness rungs match the original
+      // hardcoded values (var(--cool-text, #d8d8e6) ≈ L88, var(--cool-text-muted, #a0a0c0) ≈ L70, var(--cool-text-dim, #7a7a99) ≈ L54,
+      // var(--cool-text-faint, #5a5a8a) ≈ L45).
+      const rgb = hexToRgb(surfaceHue)
+      if (rgb) {
+        const { h } = rgbToHsl(rgb.r, rgb.g, rgb.b)
+        const sat = 12
+        root.style.setProperty('--cool-text', hslToHex(h, sat, 88))
+        root.style.setProperty('--cool-text-muted', hslToHex(h, sat, 70))
+        root.style.setProperty('--cool-text-dim', hslToHex(h, sat, 54))
+        root.style.setProperty('--cool-text-faint', hslToHex(h, sat, 45))
+      }
     }
   }
 }
