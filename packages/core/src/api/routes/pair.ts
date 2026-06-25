@@ -23,12 +23,27 @@ export interface PairCtx {
   peers: PeerStore
   /** Shell-provided. Returns mDNS-discovered devices on the LAN. */
   getDiscovered?: () => DiscoveredPeer[]
+  /** The port this device's API is listening on. Sent to peers during
+   * pairing so they can store our address (joiner IP comes from req.ip;
+   * their advertised API port comes from this field). */
+  myPort: number
 }
 
 interface DeviceIdentity {
   deviceId: string
   siteId: string
   name: string
+  /** API port this device is listening on. Used by the receiving side of
+   * /pair/claim to construct the joiner's address from req.ip + this port. */
+  port?: number
+}
+
+/** Normalize Fastify's req.ip: Windows often returns IPv4-mapped IPv6 like
+ * `::ffff:192.168.1.5` — strip the prefix so it's a plain dotted-quad we can
+ * hand to fetch() later. */
+function normalizeIp(ip: string): string {
+  if (ip.startsWith('::ffff:')) return ip.slice('::ffff:'.length)
+  return ip
 }
 
 /**
@@ -44,6 +59,7 @@ export async function registerPairRoutes(fastify: FastifyInstance, ctx: PairCtx)
     deviceId: getDeviceId(ctx.db),
     siteId: getSiteId(ctx.db),
     name: getDeviceName(ctx.db),
+    port: ctx.myPort,
   })
 
   // --- local control endpoints (bearer-authed) ---
@@ -116,12 +132,21 @@ export async function registerPairRoutes(fastify: FastifyInstance, ctx: PairCtx)
       if (!device?.siteId || !device?.deviceId) {
         return reply.code(400).send({ error: 'missing device identity' })
       }
+      // Capture the joiner's address from the request: their IP from the
+      // socket, their API port from the body. Without this the host has no
+      // address for the joiner and can't sync until mDNS rediscovers them
+      // (which doesn't re-fire for already-known services).
+      const peerIp = normalizeIp(req.ip)
+      const peerPort = Number(device.port) || ctx.myPort
+      const address = peerIp ? `${peerIp}:${peerPort}` : undefined
+
       ctx.peers.upsert({
         deviceId: device.deviceId,
         siteId: device.siteId,
         name: device.name || 'device',
         secret,
         addedAt: Date.now(),
+        address,
       })
       return { secret, device: self() }
     },

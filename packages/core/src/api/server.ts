@@ -156,6 +156,7 @@ export class ApiServer {
       pairing,
       peers,
       getDiscovered: this.opts.getDiscovered,
+      myPort: this.opts.port ?? 17745,
     })
     await registerUserscriptRoutes(fastify, {
       repo: new UserscriptRepo(this.opts.db),
