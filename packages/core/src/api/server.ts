@@ -50,6 +50,12 @@ export interface ApiOptions {
   /** Shell-provided. Returns the SyncManager's mDNS-discovered devices for the
    * /pair/discover endpoint that powers the pair-by-picker UI. */
   getDiscovered?: () => DiscoveredPeer[]
+  /** Shell-provided. App semver (from packages/shell/package.json). Surfaced
+   * in /status so the About page can show it. */
+  appVersion?: string
+  /** Shell-provided. Git short hash + ISO commit date of the running code.
+   * Null when not in a git tree (packaged builds). */
+  commit?: { hash: string; date: string } | null
 }
 
 export class ApiServer {
@@ -140,7 +146,12 @@ export class ApiServer {
 
     await registerVisitRoutes(fastify, { db: this.opts.db, controller: this.opts.controller })
     await registerPageRoutes(fastify, { db: this.opts.db, bus: this.opts.bus })
-    await registerMetaRoutes(fastify, { db: this.opts.db, exclusions: this.opts.exclusions })
+    await registerMetaRoutes(fastify, {
+      db: this.opts.db,
+      exclusions: this.opts.exclusions,
+      appVersion: this.opts.appVersion,
+      commit: this.opts.commit,
+    })
     await registerChromeRoutes(fastify, { controller: this.opts.controller })
     await registerSettingsRoutes(fastify, { db: this.opts.db, bus: this.opts.bus })
     const peers = this.opts.peers ?? new PeerStore(join(this.opts.tokenDir, 'sync-peers.json'))

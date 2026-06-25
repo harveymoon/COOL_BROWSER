@@ -3,10 +3,16 @@ import type { Database } from 'better-sqlite3'
 import type { ExclusionSet } from '../../db/exclusions'
 import { randomUUID } from 'node:crypto'
 
-export async function registerMetaRoutes(
-  fastify: FastifyInstance,
-  ctx: { db: Database; exclusions: ExclusionSet },
-): Promise<void> {
+export interface MetaCtx {
+  db: Database
+  exclusions: ExclusionSet
+  /** Shell-provided. App semver from packages/shell/package.json. */
+  appVersion?: string
+  /** Shell-provided. Git commit short hash + ISO date for the running code. */
+  commit?: { hash: string; date: string } | null
+}
+
+export async function registerMetaRoutes(fastify: FastifyInstance, ctx: MetaCtx): Promise<void> {
   fastify.get<{ Querystring: { since?: string } }>('/sessions', async (req) => {
     const since = req.query?.since ? Number(req.query.since) : 0
     const rows = ctx.db
@@ -68,6 +74,9 @@ export async function registerMetaRoutes(
   fastify.get('/status', async () => ({
     ok: true,
     build_time: BUILD_TIME,
+    app_version: ctx.appVersion ?? null,
+    commit_hash: ctx.commit?.hash ?? null,
+    commit_date: ctx.commit?.date ?? null,
     schema_version: (
       ctx.db.prepare("SELECT value FROM kv WHERE key = 'schema_version'").get() as
         | { value: string }

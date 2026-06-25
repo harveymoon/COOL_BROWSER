@@ -28,6 +28,16 @@ export interface ApiStatus {
   ok: boolean
   schema_version: string
   canonicalization_version?: string
+  /** ISO timestamp captured when meta.ts was imported — effectively the
+   * launch time of THIS server process, not the build artifact's mtime. */
+  build_time?: string
+  /** Semver from packages/shell/package.json. Null in environments without
+   * a package.json (shouldn't happen in practice). */
+  app_version?: string | null
+  /** Short git hash of the running code (dev mode only). */
+  commit_hash?: string | null
+  /** ISO date of the commit (dev mode only). */
+  commit_date?: string | null
   counts: {
     pages: number
     visits: number

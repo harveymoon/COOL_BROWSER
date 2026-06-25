@@ -213,6 +213,29 @@ const COOL_CONTEXT_LABELS = {
 // https://www.electronforge.io/config/plugins/webpack#main-process-code
 const SHELL_ROOT_DIR = path.join(__dirname, '../../')
 const ROOT_DIR = path.join(__dirname, '../../../../')
+
+// Surfaced via /status -> About page so the user can verify Mac and Windows
+// are running the same build. App version is the shell's semver; commit is
+// the live git head (dev only — packaged builds have no .git, value stays
+// null and About shows "unknown").
+const APP_VERSION = (() => {
+  try {
+    return require('../../package.json').version
+  } catch {
+    return null
+  }
+})()
+const APP_COMMIT = (() => {
+  try {
+    const { execSync } = require('node:child_process')
+    const opts = { cwd: ROOT_DIR, stdio: ['ignore', 'pipe', 'ignore'], timeout: 1500 }
+    const hash = execSync('git rev-parse --short HEAD', opts).toString().trim()
+    const date = execSync('git log -1 --format=%cI', opts).toString().trim()
+    return hash && date ? { hash, date } : null
+  } catch {
+    return null
+  }
+})()
 // Windows handles .ico better in taskbar/alt-tab/title bar — .png renders
 // at one size and gets blurry when scaled. Prefer .ico on Win32, fall back
 // to .png on other platforms (macOS/Linux).
@@ -1571,6 +1594,8 @@ class Browser {
       indexer: this.semanticIndexer,
       peers: this.syncPeers,
       pairing: this.syncPairing,
+      appVersion: APP_VERSION,
+      commit: APP_COMMIT,
       // Bind on all interfaces so paired devices on the LAN can reach the
       // /sync + /pair/claim endpoints. Everything else stays protected: data
       // routes require the bearer token (peers don't have it), /sync is

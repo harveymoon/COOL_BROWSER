@@ -804,7 +804,34 @@ export function SettingsView({ api }: Props) {
           {activeTab === 'about' && (
             <Section title="About">
               <Muted>cool_browser — a graph-native browser. Visits, not tabs.</Muted>
-              <div style={{ marginTop: 8, fontSize: 12, color: 'var(--cool-text-dim, #7a7a99)' }}>
+              {status && (
+                <div style={{ ...statsGrid, marginTop: 12 }}>
+                  <Stat label="App version" value={status.app_version ?? 'unknown'} />
+                  <Stat label="Commit" value={status.commit_hash ?? 'unknown (packaged build)'} />
+                  <Stat
+                    label="Commit date"
+                    value={status.commit_date ? new Date(status.commit_date).toLocaleString() : '-'}
+                  />
+                  <Stat
+                    label="Launched"
+                    value={status.build_time ? new Date(status.build_time).toLocaleString() : '-'}
+                  />
+                  <Stat label="Schema" value={`v${status.schema_version ?? '?'}`} />
+                  <Stat
+                    label="Canonical"
+                    value={
+                      status.canonicalization_version ? `v${status.canonicalization_version}` : '-'
+                    }
+                  />
+                </div>
+              )}
+              <div style={{ marginTop: 12 }}>
+                <Muted>
+                  Compare these values across devices to confirm they're running the same build. App
+                  version + commit hash should match; schema must match for sync to succeed.
+                </Muted>
+              </div>
+              <div style={{ marginTop: 12, fontSize: 12, color: 'var(--cool-text-dim, #7a7a99)' }}>
                 <a
                   href="#"
                   onClick={(e) => {
