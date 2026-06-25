@@ -29,13 +29,16 @@ try {
   $prebuild = Join-Path $Root 'node_modules\.bin\prebuild-install.cmd'
   $ok = $false
   if (Test-Path $prebuild) {
-    & $prebuild -r electron -t $ElectronVersion --arch x64 2>&1 | Write-Host
+    # Don't `2>&1` native exes under ErrorActionPreference='Stop': prebuild-install
+    # and node-gyp both print informational lines to stderr, and the redirect
+    # wraps each into a terminating NativeCommandError. Let stderr flow naturally.
+    & $prebuild -r electron -t $ElectronVersion --arch x64
     if ($LASTEXITCODE -eq 0) { $ok = $true }
   }
   if (-not $ok) {
-    Write-Host "    prebuild unavailable — building from source (needs VS Build Tools + Python)"
+    Write-Host "    prebuild unavailable -- building from source (needs VS Build Tools + Python)"
     $nodeGyp = Join-Path $Root 'node_modules\.bin\node-gyp.cmd'
-    & $nodeGyp rebuild --release --target=$ElectronVersion --arch=x64 --dist-url=https://electronjs.org/headers 2>&1 | Write-Host
+    & $nodeGyp rebuild --release --target=$ElectronVersion --arch=x64 --dist-url=https://electronjs.org/headers
   }
 } finally {
   Pop-Location
@@ -44,7 +47,7 @@ try {
 Write-Host "==> Downloading cr-sqlite $CrsqliteVersion loadable extension (windows x86_64)"
 New-Item -ItemType Directory -Force -Path $CrDir | Out-Null
 $zip = Join-Path $CrDir 'crsqlite.zip'
-$url = "https://github.com/vlcn-io/cr-sqlite/releases/download/v$CrsqliteVersion/crsqlite-windows-x86_64.zip"
+$url = "https://github.com/vlcn-io/cr-sqlite/releases/download/v$CrsqliteVersion/crsqlite-win-x86_64.zip"
 Invoke-WebRequest -Uri $url -OutFile $zip
 Expand-Archive -Path $zip -DestinationPath $CrDir -Force
 Remove-Item $zip

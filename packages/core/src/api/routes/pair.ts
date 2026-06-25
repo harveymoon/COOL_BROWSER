@@ -5,10 +5,24 @@ import type { PeerStore } from '../../sync/peers'
 import { siteId as getSiteId } from '../../sync/changes'
 import { getDeviceId, getDeviceName } from '../../sync/device'
 
+/** A cool device the local SyncManager has heard via mDNS, with paired status
+ * folded in. Used by the pair-by-picker UI. */
+export interface DiscoveredPeer {
+  siteId: string
+  deviceId: string
+  name: string
+  host: string
+  port: number
+  schema: string
+  paired: boolean
+}
+
 export interface PairCtx {
   db: Database
   pairing: PairingManager
   peers: PeerStore
+  /** Shell-provided. Returns mDNS-discovered devices on the LAN. */
+  getDiscovered?: () => DiscoveredPeer[]
 }
 
 interface DeviceIdentity {
@@ -41,6 +55,13 @@ export async function registerPairRoutes(fastify: FastifyInstance, ctx: PairCtx)
     return { ok: true }
   })
   fastify.get('/pair/peers', async () => ({ peers: ctx.peers.listPublic() }))
+
+  // mDNS-discovered cool devices on the LAN. The picker UI calls this to let
+  // users pair without typing IPs. Returns [] if the shell didn't wire up the
+  // discoverer (tests, headless contexts).
+  fastify.get('/pair/discover', async () => ({
+    devices: ctx.getDiscovered?.() ?? [],
+  }))
   fastify.delete<{ Params: { siteId: string } }>('/pair/peers/:siteId', async (req) => ({
     ok: ctx.peers.remove(req.params.siteId),
   }))

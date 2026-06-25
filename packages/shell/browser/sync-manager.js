@@ -67,7 +67,13 @@ class SyncManager {
       if (!siteId || siteId === this.siteId) return // ignore self / untagged
       const host = pickAddress(svc)
       if (!host) return
-      this.discovered.set(siteId, { host, port: svc.port })
+      this.discovered.set(siteId, {
+        host,
+        port: svc.port,
+        deviceId: txt.deviceId ?? '',
+        name: txt.name ?? '',
+        schema: txt.schema ?? '',
+      })
       const peer = this.peers.get(siteId)
       if (peer) {
         // Known peer just appeared on the LAN — record address and sync now.
@@ -116,6 +122,29 @@ class SyncManager {
 
   async syncNow() {
     await this.syncAll()
+  }
+
+  /**
+   * mDNS-discovered cool devices on the LAN, minus self. The pair UI lists
+   * these so users don't have to know peer IPs. Paired peers also appear here
+   * (they're advertising too); the UI hides those since they're already in the
+   * "Paired devices" section.
+   */
+  getDiscovered() {
+    const out = []
+    for (const [siteId, addr] of this.discovered) {
+      const peer = this.peers.get(siteId)
+      out.push({
+        siteId,
+        deviceId: addr.deviceId ?? '',
+        name: addr.name ?? siteId.slice(0, 8),
+        host: addr.host,
+        port: addr.port,
+        schema: addr.schema ?? '',
+        paired: !!peer,
+      })
+    }
+    return out
   }
 
   stop() {

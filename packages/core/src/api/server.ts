@@ -17,7 +17,7 @@ import { registerSettingsRoutes } from './routes/settings'
 import { registerUserscriptRoutes } from './routes/userscripts'
 import { registerSemanticsRoutes } from './routes/semantics'
 import { registerSyncRoutes } from './routes/sync'
-import { registerPairRoutes } from './routes/pair'
+import { registerPairRoutes, type DiscoveredPeer } from './routes/pair'
 import { PairingManager } from '../sync/pairing'
 import { PeerStore } from '../sync/peers'
 import { UserscriptRepo } from '../userscripts/repo'
@@ -47,6 +47,9 @@ export interface ApiOptions {
   pairing?: PairingManager
   /** Shell-provided trigger for an immediate sync pass (POST /sync/now). */
   onSyncNow?: () => Promise<unknown>
+  /** Shell-provided. Returns the SyncManager's mDNS-discovered devices for the
+   * /pair/discover endpoint that powers the pair-by-picker UI. */
+  getDiscovered?: () => DiscoveredPeer[]
 }
 
 export class ApiServer {
@@ -148,7 +151,12 @@ export class ApiServer {
       peers,
       onSyncNow: this.opts.onSyncNow,
     })
-    await registerPairRoutes(fastify, { db: this.opts.db, pairing, peers })
+    await registerPairRoutes(fastify, {
+      db: this.opts.db,
+      pairing,
+      peers,
+      getDiscovered: this.opts.getDiscovered,
+    })
     await registerUserscriptRoutes(fastify, {
       repo: new UserscriptRepo(this.opts.db),
       bus: this.opts.bus,

@@ -1580,6 +1580,7 @@ class Browser {
       host: '0.0.0.0',
       // Late-bound: syncManager is created once the API port is known.
       onSyncNow: () => this.syncManager?.syncNow() ?? Promise.resolve(),
+      getDiscovered: () => this.syncManager?.getDiscovered() ?? [],
     })
     this.apiToken = this.api.token
     this.apiBase = null

@@ -28,6 +28,7 @@ export type {
 export type * from './db/types'
 export { ApiServer } from './api/server'
 export type { ApiOptions } from './api/server'
+export type { DiscoveredPeer } from './api/routes/pair'
 export type { BrowserController } from './api/types'
 export { UserscriptRepo } from './userscripts/repo'
 export type { UserscriptRecord } from './userscripts/repo'

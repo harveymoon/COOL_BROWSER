@@ -250,6 +250,7 @@ export interface ApiClient {
   pairStart(): Promise<{ code: string; expiresAt: number }>
   pairCancel(): Promise<{ ok: boolean }>
   pairJoin(host: string, port: number, code: string): Promise<{ ok: boolean; peer: ApiSyncPeer }>
+  pairDiscover(): Promise<ApiDiscoveredPeer[]>
   removePeer(siteId: string): Promise<{ ok: boolean }>
 }
 
@@ -260,6 +261,19 @@ export interface ApiSyncPeer {
   addedAt?: number
   lastSeen?: number
   address?: string
+}
+
+/** A cool device discovered via mDNS — surfaced by /pair/discover so the
+ * picker UI doesn't need IP entry. `paired: true` means it's already in the
+ * PeerStore and shouldn't appear in the pair picker. */
+export interface ApiDiscoveredPeer {
+  siteId: string
+  deviceId: string
+  name: string
+  host: string
+  port: number
+  schema: string
+  paired: boolean
 }
 
 export interface ApiSyncStatus {
@@ -486,6 +500,8 @@ export function useApi(): ApiClient {
       pairCancel: () => post<{ ok: boolean }>('/pair/cancel'),
       pairJoin: (host, port, code) =>
         post<{ ok: boolean; peer: ApiSyncPeer }>('/pair/join', { host, port, code }),
+      pairDiscover: () =>
+        get<{ devices: ApiDiscoveredPeer[] }>('/pair/discover').then((r) => r.devices),
       removePeer: async (siteId) => {
         const res = await fetch(base + `/pair/peers/${encodeURIComponent(siteId)}`, {
           method: 'DELETE',
