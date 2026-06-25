@@ -73,7 +73,11 @@ export function useActiveVisitsApi() {
           }
         }
         ws.onclose = () => {
-          if (!retry) retry = setTimeout(connect, 2000)
+          if (!retry)
+            retry = setTimeout(() => {
+              retry = null
+              connect()
+            }, 2000)
         }
       } catch (err) {
         console.warn('[useActiveVisitsApi] ws failed', err)

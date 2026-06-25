@@ -31,6 +31,8 @@
     "test": "yarn test:extensions",
     "test:extensions": "yarn --cwd ./packages/electron-chrome-extensions test",
     "prepare": "husky",
+    "postinstall": "node ./scripts/brand-electron-binary.js",
+    "brand-electron": "node ./scripts/brand-electron-binary.js",
     "format": "prettier --write \"**/*.{js,jsx,ts,tsx,json,css}\"",
     "typecheck": "yarn --cwd ./packages/core typecheck && yarn --cwd ./packages/ui-graph typecheck && yarn --cwd ./packages/ui-chrome typecheck",
     "ui-graph:dev": "yarn --cwd ./packages/ui-graph dev",

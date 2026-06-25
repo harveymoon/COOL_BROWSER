@@ -115,6 +115,13 @@ export interface SyncError {
   at: number
 }
 
+export interface AudioChanged {
+  type: 'audio.changed'
+  pageId: string
+  audible: boolean
+  at: number
+}
+
 export type CoolEvent =
   | VisitOpened
   | VisitClosed
@@ -131,6 +138,7 @@ export type CoolEvent =
   | SyncStarted
   | SyncCompleted
   | SyncError
+  | AudioChanged
 
 export class EventBus {
   private emitter = new EventEmitter()

@@ -155,11 +155,17 @@ export class VisitRepo {
         .get(visitId) as { page_id: string; dwell_ms: number } | undefined
       if (!row) return
       const newDwell = row.dwell_ms + dwellAccum
-      this.db
+      // Guard against double-close (navigate + tab-destroyed both fire
+      // closeVisit). The visits row is filtered on closed_at IS NULL so
+      // it only updates once; the page dwell increment must only apply
+      // when that visit update actually changed a row — otherwise the
+      // page's total dwell silently doubles every duplicate-close.
+      const result = this.db
         .prepare(
           `UPDATE visits SET closed_at = ?, dwell_ms = ?, updated_at = ? WHERE id = ? AND closed_at IS NULL`,
         )
         .run(at, newDwell, at, visitId)
+      if (result.changes === 0) return
       this.db
         .prepare(
           `UPDATE pages SET total_dwell_ms = total_dwell_ms + ?, updated_at = ? WHERE id = ?`,
