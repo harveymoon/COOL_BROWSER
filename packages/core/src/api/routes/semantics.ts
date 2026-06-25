@@ -85,6 +85,14 @@ export async function registerSemanticsRoutes(
       const topK = Math.max(1, Math.min(20, Number(req.query.topK) || 3))
       const all = repo.listEmbeddings()
       if (all.length === 0) return { edges: [] }
+      // N×N×384 cosine sweep on the main process. Sub-50ms at ~few
+      // hundred pages, but at N≈5000 it's ~10¹⁰ multiplies, freezing the
+      // Electron event loop for many seconds. Bail out with an empty
+      // edge list (and a `skipped` flag the client can surface) when
+      // the cost would be unreasonable. Real fix: move to a worker.
+      if (all.length > 1500) {
+        return { edges: [], skipped: true, reason: 'too-many-pages', count: all.length }
+      }
       // Pre-extract the typed arrays so the inner dot-product loop
       // doesn't repeatedly hit object lookups.
       const ids = all.map((r) => r.pageId)

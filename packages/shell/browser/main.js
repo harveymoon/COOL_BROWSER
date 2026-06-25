@@ -211,15 +211,35 @@ const ROOT_DIR = path.join(__dirname, '../../../../')
 // at one size and gets blurry when scaled. Prefer .ico on Win32, fall back
 // to .png on other platforms (macOS/Linux).
 const ICON_EXT = process.platform === 'win32' ? 'ico' : 'png'
+
+// app.isPackaged is computed by Electron as `!process.defaultApp`, and
+// `defaultApp` is only set when the launcher binary basename matches
+// "electron". We rebrand the dev binary as cool.exe so external apps
+// (Task Manager, winri, desk_deck) see a friendly name -- which has the
+// side effect of making app.isPackaged return TRUE in dev. Fall back
+// to a structural check: in dev, the source tree at
+// SHELL_ROOT_DIR/browser/ui exists with an index.html; packaged builds
+// don't have that path. Cheaper than trusting Electron's heuristic and
+// survives any future binary renames.
+const fsBoot = require('node:fs')
+function pickPath(devPath, packagedPath) {
+  try {
+    return fsBoot.existsSync(devPath) ? devPath : packagedPath
+  } catch {
+    return packagedPath
+  }
+}
 const PATHS = {
-  WEBUI: app.isPackaged
-    ? path.resolve(process.resourcesPath, 'ui')
-    : path.resolve(SHELL_ROOT_DIR, 'browser', 'ui'),
+  WEBUI: pickPath(
+    path.resolve(SHELL_ROOT_DIR, 'browser', 'ui'),
+    path.resolve(process.resourcesPath, 'ui'),
+  ),
   PRELOAD: path.join(__dirname, '../renderer/browser/preload.js'),
   LOCAL_EXTENSIONS: path.join(ROOT_DIR, 'extensions'),
-  ICON: app.isPackaged
-    ? path.resolve(process.resourcesPath, `icon.${ICON_EXT}`)
-    : path.resolve(ROOT_DIR, 'build', `icon.${ICON_EXT}`),
+  ICON: pickPath(
+    path.resolve(ROOT_DIR, 'build', `icon.${ICON_EXT}`),
+    path.resolve(process.resourcesPath, `icon.${ICON_EXT}`),
+  ),
 }
 
 let webuiExtensionId
@@ -615,6 +635,7 @@ class TabbedBrowserWindow {
     this.tracker = options.tracker
     this.thumbnailer = options.thumbnailer
     this.scraper = options.scraper
+    this.bus = options.bus
     this.pendingSpawnParents = options.pendingSpawnParents
     this.isIncognito = !!options.isIncognito
 
@@ -790,6 +811,27 @@ class TabbedBrowserWindow {
         self.scraper?.attachTab(tab.webContents)
       } catch (e) {
         console.warn('[cool/dbg] scraper.attachTab threw for id=', tab.id, e?.message || e)
+      }
+
+      // Audio-state broadcast. Electron fires media-started-playing /
+      // media-paused on the webContents whenever an <audio>/<video>
+      // element transitions to/from currently-audible (volume > 0,
+      // not muted, actually emitting samples). We map back to pageId
+      // via the tracker and emit on the bus so any UI surface — graph
+      // overlay, chrome corner bubble, future agents — can render an
+      // indicator without having to plumb chrome.tabs into its world.
+      // No teardown needed: listeners die with webContents.
+      try {
+        const emitAudio = (audible) => {
+          if (!self.tracker || !self.bus) return
+          const pageId = self.tracker.currentPageId(tab.webContents.id)
+          if (!pageId) return
+          self.bus.emit({ type: 'audio.changed', pageId, audible, at: Date.now() })
+        }
+        tab.webContents.on('media-started-playing', () => emitAudio(true))
+        tab.webContents.on('media-paused', () => emitAudio(false))
+      } catch (e) {
+        console.warn('[cool/audio] wire failed for id=', tab.id, e?.message || e)
       }
     })
 
@@ -1124,7 +1166,10 @@ class Browser {
       },
     })
 
-    if (!app.isPackaged) {
+    // Local-extensions directory exists in dev only. Structural check
+    // (not app.isPackaged) since rebranded cool.exe makes Electron think
+    // it's packaged -- see PATHS comment above.
+    if (fsBoot.existsSync(PATHS.LOCAL_EXTENSIONS)) {
       await loadAllExtensions(this.session, PATHS.LOCAL_EXTENSIONS, {
         allowUnpacked: true,
       })
@@ -1456,11 +1501,12 @@ class Browser {
     })
 
     // Serve the built graph UI from the API host so Ctrl+G opens a single
-    // origin (no separate Vite dev server). Path resolves the same way as
-    // the chrome UI's webui extension dir.
-    const graphUiDir = app.isPackaged
-      ? path.resolve(process.resourcesPath, 'ui-graph')
-      : path.resolve(ROOT_DIR, 'packages', 'ui-graph', 'dist')
+    // origin (no separate Vite dev server). Uses pickPath because app.isPackaged
+    // is unreliable with the cool.exe rebrand (see PATHS comment above).
+    const graphUiDir = pickPath(
+      path.resolve(ROOT_DIR, 'packages', 'ui-graph', 'dist'),
+      path.resolve(process.resourcesPath, 'ui-graph'),
+    )
 
     // Semantic indexer. Stays dormant (no model load, no work) until
     // the user flips on `semantics.enabled` in Settings. Listening to
@@ -1717,7 +1763,18 @@ class Browser {
           : this.getFocusedWindow() || this.createWindow({ initialUrl: url })
         let tab
         if (options.inNewWindow) {
+          // TabbedBrowserWindow defers `this.tabs.create()` into a
+          // queueMicrotask so the BrowserWindow is fully shown before the
+          // first tab attaches. That means win.tabs.selected is null at
+          // the synchronous moment createWindow returns. Yield once so
+          // the constructor's queued microtask runs first.
+          await Promise.resolve()
           tab = win.tabs.selected
+          if (!tab) {
+            // Defensive: if the microtask still hasn't landed (e.g.
+            // because something threw inside it), bail out cleanly.
+            return { visitId: null, webContentsId: null }
+          }
         } else {
           tab = win.tabs.create()
           // Carry an explicit parent-visit relationship through to the
@@ -2752,6 +2809,45 @@ class Browser {
     ipcMain.on('cool:bubble-popover-close', (_event) => {
       this.closeBubblePopover()
     })
+
+    // ----- Picture-in-Picture trigger -----
+    // Chromium's PiP API needs a user gesture and a target <video>. The
+    // gesture comes from executeJavaScript's userGesture flag (true); we
+    // scan the page for the most likely video (currently playing, then
+    // largest visible), strip the rare `disablePictureInPicture` opt-out
+    // so sites like older YouTube embeds still cooperate, and call
+    // requestPictureInPicture(). The floating-window UI + back-to-tab
+    // arrow are Chromium's, no work on our side. Returns { ok, reason }
+    // so the chrome can surface "no video on this page" if applicable.
+    const PIP_JS = `(async function () {
+      try {
+        const videos = Array.from(document.querySelectorAll('video'))
+        if (!videos.length) return { ok: false, reason: 'no-video' }
+        videos.sort((a, b) => {
+          const pa = a.paused ? 0 : 1
+          const pb = b.paused ? 0 : 1
+          if (pa !== pb) return pb - pa
+          return (b.clientWidth * b.clientHeight) - (a.clientWidth * a.clientHeight)
+        })
+        const v = videos[0]
+        if (v.disablePictureInPicture) v.disablePictureInPicture = false
+        v.removeAttribute && v.removeAttribute('disablepictureinpicture')
+        await v.requestPictureInPicture()
+        return { ok: true }
+      } catch (e) {
+        return { ok: false, reason: String((e && e.message) || e) }
+      }
+    })()`
+
+    ipcMain.handle('cool:pip-open', async (event) => {
+      const tab = findActiveTab(event)
+      if (!tab?.webContents || tab.webContents.isDestroyed()) return { ok: false, reason: 'no-tab' }
+      try {
+        return await tab.webContents.executeJavaScript(PIP_JS, true)
+      } catch (e) {
+        return { ok: false, reason: String(e?.message || e) }
+      }
+    })
   }
 
   /** Spawn / reposition the floating popover above the active page tab. */
@@ -3100,6 +3196,7 @@ class Browser {
       tracker: this.visitTracker,
       thumbnailer: this.thumbnailer,
       scraper: this.scraper,
+      bus: this.bus,
       pendingSpawnParents: this.pendingSpawnParents,
       isIncognito: !!options?.isIncognito,
       apiBase: this.apiBase,

@@ -178,6 +178,15 @@ if (
     },
   })
 
+  // Picture-in-Picture trigger. Click the speaker glyph in the active-
+  // visits bubble → this IPC fires → main injects requestPictureInPicture()
+  // into the active tab's webContents. Chromium supplies the floating
+  // window UI (including the back-to-tab arrow). Returns { ok, reason? }
+  // so the chrome can flash an error toast if no video was found.
+  contextBridge.exposeInMainWorld('coolPip', {
+    openActive: () => ipcRenderer.invoke('cool:pip-open'),
+  })
+
   // Ctrl+F find-in-page panel bridge. Search returns the full match list
   // synchronously over IPC; jump scrolls + highlights the Nth match.
   const toggleFindListeners = new Set()

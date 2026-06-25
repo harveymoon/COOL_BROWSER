@@ -44,32 +44,49 @@ export function useHiddenExtensions(): {
     const url =
       config.apiBase.replace(/^http/, 'ws') + '/events?token=' + encodeURIComponent(config.apiToken)
     let ws: WebSocket | null = null
-    try {
-      ws = new WebSocket(url)
-    } catch {
-      return
-    }
-    ws.onmessage = (e) => {
+    let retry: ReturnType<typeof setTimeout> | null = null
+    let cancelled = false
+
+    const connect = () => {
       try {
-        const evt = JSON.parse(e.data)
-        if (evt?.type === 'settings.updated') {
-          apiFetch('/settings')
-            .then((r) => r.json())
-            .then((s: { hidden_extensions?: string }) => {
-              setLocalHidden(parse(s.hidden_extensions ?? ''))
-            })
-            .catch(() => {})
-        }
+        ws = new WebSocket(url)
       } catch {
-        /* malformed */
+        return
+      }
+      ws.onmessage = (e) => {
+        try {
+          const evt = JSON.parse(e.data)
+          if (evt?.type === 'settings.updated') {
+            apiFetch('/settings')
+              .then((r) => r.json())
+              .then((s: { hidden_extensions?: string }) => {
+                setLocalHidden(parse(s.hidden_extensions ?? ''))
+              })
+              .catch(() => {})
+          }
+        } catch {
+          /* malformed */
+        }
+      }
+      ws.onclose = () => {
+        if (cancelled) return
+        if (!retry)
+          retry = setTimeout(() => {
+            retry = null
+            connect()
+          }, 2000)
       }
     }
+    connect()
+
     return () => {
+      cancelled = true
       try {
         ws?.close()
       } catch {
         /* ignore */
       }
+      if (retry) clearTimeout(retry)
     }
   }, [])
 

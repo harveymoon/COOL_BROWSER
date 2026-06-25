@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type MouseEvent } from 'react'
 import { tokens } from '../styles/tokens'
 import type { ChromeTab } from '../hooks/useChromeTabs'
 import { useQueuedVisits } from '../hooks/useQueuedVisits'
@@ -11,6 +11,9 @@ declare global {
       close: () => void
       onOpened: (cb: () => void) => () => void
       onClosed: (cb: () => void) => () => void
+    }
+    coolPip?: {
+      openActive: () => Promise<{ ok: boolean; reason?: string }>
     }
   }
 }
@@ -36,7 +39,7 @@ interface Props {
  */
 export function ActiveVisitsBubble({
   tabs,
-  activeTabId: _activeTabId,
+  activeTabId,
   onSelect: _onSelect,
   onClose: _onClose,
   onSpawn: _onSpawn,
@@ -92,6 +95,24 @@ export function ActiveVisitsBubble({
   // really want to), only the bubble count is filtered.
   const activeCount = tabs.filter((t) => !isStayCoolPage(t.url)).length
   const queuedCount = queued.length
+  // chrome.tabs API surfaces `audible` (Electron's media-started-playing
+  // / media-paused → onUpdated). If ANY visible tab is currently
+  // emitting sound, light up a speaker glyph on the pill so the user
+  // knows which window is making noise without having to click in.
+  const audibleCount = tabs.filter((t) => t.audible && !isStayCoolPage(t.url)).length
+  // PiP target is the currently-selected tab. We only enable the click
+  // when the selected tab is itself audible; if the user is hearing
+  // sound from a background tab, the click would just try to PiP the
+  // silent foreground page. Cleaner to require an explicit switch.
+  const activeIsAudible = !!tabs.find((t) => t.id === activeTabId)?.audible
+  const triggerPip = (e: MouseEvent) => {
+    e.stopPropagation()
+    window.coolPip?.openActive().then((r) => {
+      if (!r?.ok && r?.reason === 'no-video') {
+        console.warn('[cool/pip] no <video> on the active page')
+      }
+    })
+  }
 
   return (
     <div
@@ -106,7 +127,7 @@ export function ActiveVisitsBubble({
       <button
         ref={buttonRef}
         onClick={toggle}
-        title={`${activeCount} active${queuedCount ? ` · ${queuedCount} queued` : ''}`}
+        title={`${activeCount} active${queuedCount ? ` · ${queuedCount} queued` : ''}${audibleCount ? ` · ${audibleCount} playing audio` : ''}`}
         style={{
           display: 'inline-flex',
           alignItems: 'center',
@@ -146,6 +167,92 @@ export function ActiveVisitsBubble({
             +{queuedCount}
           </span>
         )}
+        {audibleCount > 0 &&
+          (activeIsAudible ? (
+            <span
+              role="button"
+              aria-label="Pop out video (Picture in Picture)"
+              title="Pop out video — Picture in Picture"
+              onClick={triggerPip}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                marginLeft: 2,
+                padding: 1,
+                borderRadius: 4,
+                cursor: 'pointer',
+              }}
+              onMouseEnter={(e) => {
+                ;(e.currentTarget as HTMLSpanElement).style.background = tokens.hover
+              }}
+              onMouseLeave={(e) => {
+                ;(e.currentTarget as HTMLSpanElement).style.background = 'transparent'
+              }}
+            >
+              <svg width={11} height={11} viewBox="0 0 11 11" fill="none">
+                <path d="M1.5 4 H3.2 L5.4 2 V9 L3.2 7 H1.5 Z" fill={tokens.accent} />
+                <path
+                  d="M6.6 3.5 Q8.4 5.5 6.6 7.5"
+                  stroke={tokens.accent}
+                  strokeWidth={1}
+                  strokeLinecap="round"
+                  fill="none"
+                />
+                <path
+                  d="M7.9 2.4 Q10.4 5.5 7.9 8.6"
+                  stroke={tokens.accent}
+                  strokeWidth={1}
+                  strokeLinecap="round"
+                  opacity={0.6}
+                  fill="none"
+                />
+              </svg>
+              {/* Tiny pop-out chevron overlay so the click affordance reads as "pop out" */}
+              <svg
+                width={6}
+                height={6}
+                viewBox="0 0 6 6"
+                fill="none"
+                style={{ marginLeft: 1, opacity: 0.85 }}
+              >
+                <path
+                  d="M1 5 L5 1 M3 1 H5 V3"
+                  stroke={tokens.accent}
+                  strokeWidth={1}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </span>
+          ) : (
+            <span
+              aria-hidden
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                marginLeft: 2,
+              }}
+            >
+              <svg width={11} height={11} viewBox="0 0 11 11" fill="none">
+                <path d="M1.5 4 H3.2 L5.4 2 V9 L3.2 7 H1.5 Z" fill={tokens.accent} />
+                <path
+                  d="M6.6 3.5 Q8.4 5.5 6.6 7.5"
+                  stroke={tokens.accent}
+                  strokeWidth={1}
+                  strokeLinecap="round"
+                  fill="none"
+                />
+                <path
+                  d="M7.9 2.4 Q10.4 5.5 7.9 8.6"
+                  stroke={tokens.accent}
+                  strokeWidth={1}
+                  strokeLinecap="round"
+                  opacity={0.6}
+                  fill="none"
+                />
+              </svg>
+            </span>
+          ))}
       </button>
     </div>
   )

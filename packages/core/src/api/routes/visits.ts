@@ -88,12 +88,15 @@ export async function registerVisitRoutes(
   fastify.get<{ Querystring: { since?: string; domain?: string; q?: string; limit?: string } }>(
     '/visits/previous',
     async (req) => {
-      const since = req.query.since ? Number(req.query.since) : 0
+      const sinceRaw = req.query.since ? Number(req.query.since) : 0
+      const since = Number.isFinite(sinceRaw) ? sinceRaw : 0
       // Graph view + URL-bar overlay need to see the user's whole history;
-      // the previous 200-default was silently hiding older pages (so a
-      // search for yesterday's saves returned nothing). Bumped default to
-      // 5000 and cap to 50000 — enough for months of personal browsing.
-      const limit = Math.min(Number(req.query.limit ?? 5000), 50000)
+      // default 5000 is enough for months of personal browsing. Max capped
+      // at 10000 — high enough to satisfy power users on big DBs, low
+      // enough that a runaway client can't request a 50k-row, multi-MB
+      // JOIN that blocks the SQLite main thread for many seconds.
+      const limitRaw = Number(req.query.limit ?? 5000)
+      const limit = Math.min(Number.isFinite(limitRaw) ? limitRaw : 5000, 10000)
       const where: string[] = ['v.closed_at IS NOT NULL', 'v.is_queued = 0', 'v.opened_at >= ?']
       const params: unknown[] = [since]
       if (req.query.domain) {

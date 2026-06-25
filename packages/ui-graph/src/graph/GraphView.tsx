@@ -10,6 +10,7 @@ import type { ClustersFilter, ColorBy } from './filters'
 import type { Lens } from './lens'
 import type { ApiClient, ApiVisit } from '../api/useApi'
 import { useApiEvents } from '../api/useApiEvents'
+import { useAudiblePageIds } from '../api/useAudiblePageIds'
 import { Legend } from './Legend'
 import { NodeMenu, type NodeMenuItem } from './NodeMenu'
 import { NodeInspector } from './NodeInspector'
@@ -73,6 +74,15 @@ export function GraphView({ lens, api, overlay = false }: Props) {
   // resubscribing whenever a star is toggled.
   const starredRef = useRef(starred)
   starredRef.current = starred
+
+  // Live audio state — populated by ws audio.changed events. Used to
+  // draw a speaker glyph on active nodes that are currently playing
+  // sound. Mirrored to a ref so the post-render ring/glyph painter
+  // (which closes over the original effect scope) can read the
+  // up-to-date set without re-binding sigma listeners.
+  const audiblePageIds = useAudiblePageIds(api)
+  const audiblePageIdsRef = useRef(audiblePageIds)
+  audiblePageIdsRef.current = audiblePageIds
 
   // Page → topic assignments + similarity edges from the semantic
   // index. Refetched whenever a new clustering lands (recluster /
@@ -142,6 +152,12 @@ export function GraphView({ lens, api, overlay = false }: Props) {
   // the only "this is starred" visual marker. Less disruptive than
   // the previous "everything yellow" treatment.
   const [starredRings, setStarredRings] = useState<
+    Array<{ id: string; cx: number; cy: number; r: number }>
+  >([])
+  // Speaker glyph positions for nodes currently emitting audio. Same
+  // overlay-coords shape as the rings so the same SVG layer can paint
+  // them above the canvas.
+  const [audibleGlyphs, setAudibleGlyphs] = useState<
     Array<{ id: string; cx: number; cy: number; r: number }>
   >([])
   // Search query held in a ref so Sigma reducers can read the latest value
@@ -432,6 +448,7 @@ export function GraphView({ lens, api, overlay = false }: Props) {
       const rings: Array<{ id: string; cx: number; cy: number; r: number }> = []
       const queued: Array<{ id: string; cx: number; cy: number; r: number }> = []
       const starredR: Array<{ id: string; cx: number; cy: number; r: number }> = []
+      const audible: Array<{ id: string; cx: number; cy: number; r: number }> = []
       graph.forEachNode((id, attrs) => {
         const display = s.getNodeDisplayData(id)
         if (!display) return
@@ -455,10 +472,17 @@ export function GraphView({ lens, api, overlay = false }: Props) {
         if (isStarred) {
           starredR.push({ id, cx: x, cy: y, r: rendered + 3 })
         }
+        // Audio glyph — only on currently-active visits (closed pages
+        // can't be audible by definition). Positioned at top-right of
+        // the node so it doesn't fight with the cyan active ring.
+        if (attrs.isActive && pageId && audiblePageIdsRef.current.has(pageId)) {
+          audible.push({ id, cx: x, cy: y, r: rendered })
+        }
       })
       setActiveRings(rings)
       setQueuedRings(queued)
       setStarredRings(starredR)
+      setAudibleGlyphs(audible)
     }
     sigma.on('afterRender', recomputeRings)
 
@@ -1015,7 +1039,9 @@ export function GraphView({ lens, api, overlay = false }: Props) {
           dwellMs: v.total_dwell_ms ?? 0,
           // Active/starred override the user-chosen scale so they remain
           // visually privileged. Quiet pages also use the fixed tiny dot.
-          // Everything else is driven by filters.nodeScale.
+          // Everything else is driven by filters.nodeScale. Starred
+          // (favorite) pages render at 2x the computed size — the gold
+          // outline ring alone is too subtle once a graph fills up.
           size: isActive
             ? sizeActive
             : isQueued
@@ -1026,7 +1052,7 @@ export function GraphView({ lens, api, overlay = false }: Props) {
                     visit_count: v.visit_count,
                     total_dwell_ms: v.total_dwell_ms,
                     opened_at: v.opened_at,
-                  }),
+                  }) * (isStarred ? 2 : 1),
           color: baseColor,
           isActive,
           isStarred,
@@ -1592,6 +1618,14 @@ export function GraphView({ lens, api, overlay = false }: Props) {
     sigmaRef.current?.refresh()
   }, [filters.clusters.colorBy])
 
+  // Audio set changed (media started/paused): poke sigma so the
+  // recomputeRings afterRender hook re-paints with the latest set.
+  // Without this the speaker glyph wouldn't appear until something
+  // else triggered a render.
+  useEffect(() => {
+    sigmaRef.current?.refresh()
+  }, [audiblePageIds])
+
   // Starred set changed (user toggled a star): poke sigma so the
   // afterRender → recomputeRings cycle fires and the gold ring
   // appears / disappears immediately. Without this, the ring only
@@ -1957,6 +1991,51 @@ export function GraphView({ lens, api, overlay = false }: Props) {
             style={{ filter: 'drop-shadow(0 0 4px rgba(255, 209, 102, 0.7))' }}
           />
         ))}
+        {audibleGlyphs.map((g) => {
+          // Top-right of the node, just outside the active ring (which
+          // is drawn at r+3). Glyph diameter ~9px so it reads at a
+          // glance without competing with the thumbnail. The icon is a
+          // simple speaker silhouette + one wave arc — cheap SVG, no
+          // font dependency. Gentle pulse to draw the eye toward the
+          // tab that's making sound.
+          const ox = g.cx + g.r * 0.72
+          const oy = g.cy - g.r * 0.72
+          const size = 5
+          return (
+            <g key={`audio-${g.id}`}>
+              <circle
+                cx={ox}
+                cy={oy}
+                r={size + 2}
+                fill="rgba(20, 20, 34, 0.92)"
+                stroke="#7ce8ff"
+                strokeWidth={1}
+                opacity={0.95}
+                style={{ filter: 'drop-shadow(0 0 6px rgba(124, 232, 255, 0.65))' }}
+              >
+                <animate
+                  attributeName="opacity"
+                  values="0.65;1;0.65"
+                  dur="1.6s"
+                  repeatCount="indefinite"
+                />
+              </circle>
+              <path
+                d={`M ${ox - 2} ${oy - 1.4} L ${ox - 0.4} ${oy - 1.4} L ${ox + 1.4} ${oy - 3} L ${ox + 1.4} ${oy + 3} L ${ox - 0.4} ${oy + 1.4} L ${ox - 2} ${oy + 1.4} Z`}
+                fill="#7ce8ff"
+                opacity={0.95}
+              />
+              <path
+                d={`M ${ox + 2.4} ${oy - 1.8} Q ${ox + 3.6} ${oy} ${ox + 2.4} ${oy + 1.8}`}
+                fill="none"
+                stroke="#7ce8ff"
+                strokeWidth={1}
+                strokeLinecap="round"
+                opacity={0.9}
+              />
+            </g>
+          )
+        })}
       </svg>
       {lens === 'session-path' && sessionCount > 0 && (
         <div
