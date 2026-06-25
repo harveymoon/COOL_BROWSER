@@ -1571,6 +1571,13 @@ class Browser {
       indexer: this.semanticIndexer,
       peers: this.syncPeers,
       pairing: this.syncPairing,
+      // Bind on all interfaces so paired devices on the LAN can reach the
+      // /sync + /pair/claim endpoints. Everything else stays protected: data
+      // routes require the bearer token (peers don't have it), /sync is
+      // HMAC-authed to paired devices, /pair/claim needs the active code, and
+      // /status + /ui are deliberately public. First launch will trigger the OS
+      // firewall "allow incoming connections?" prompt — accept it for sync.
+      host: '0.0.0.0',
       // Late-bound: syncManager is created once the API port is known.
       onSyncNow: () => this.syncManager?.syncNow() ?? Promise.resolve(),
     })

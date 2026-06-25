@@ -28,7 +28,9 @@ export interface ApiOptions {
   tokenDir: string
   /** Bind port. Defaults to 17745 (memorable, unlikely to collide). */
   port?: number
-  /** Host. Defaults to 127.0.0.1; do not change. */
+  /** Bind host. Defaults to 127.0.0.1 (local-only). The shell sets 0.0.0.0 so
+   * paired LAN peers can reach /sync + /pair/claim; all other routes remain
+   * bearer/HMAC/code protected. */
   host?: string
   /** Optional path to the built ui-graph dist/ — served unauthenticated at /ui/. */
   graphUiDir?: string
