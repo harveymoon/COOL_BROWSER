@@ -243,6 +243,32 @@ export interface ApiClient {
   semanticsEdges(opts?: { threshold?: number; topK?: number }): Promise<ApiSemanticsEdge[]>
   pageSimilar(pageId: string, opts?: { n?: number; minScore?: number }): Promise<ApiSimilarPage[]>
   pageTopicCandidates(pageId: string): Promise<ApiTopicCandidate[]>
+  // --- LAN sync ---
+  syncStatus(): Promise<ApiSyncStatus>
+  syncNow(): Promise<{ ok: boolean }>
+  setDeviceName(name: string): Promise<{ ok: boolean; name: string }>
+  pairStart(): Promise<{ code: string; expiresAt: number }>
+  pairCancel(): Promise<{ ok: boolean }>
+  pairJoin(host: string, port: number, code: string): Promise<{ ok: boolean; peer: ApiSyncPeer }>
+  removePeer(siteId: string): Promise<{ ok: boolean }>
+}
+
+export interface ApiSyncPeer {
+  deviceId: string
+  siteId: string
+  name: string
+  addedAt?: number
+  lastSeen?: number
+  address?: string
+}
+
+export interface ApiSyncStatus {
+  deviceId: string
+  deviceName: string
+  siteId: string
+  schemaVersion: string
+  dbVersion: number
+  peers: ApiSyncPeer[]
 }
 
 /**
@@ -445,6 +471,29 @@ export function useApi(): ApiClient {
         get<{ candidates: ApiTopicCandidate[] }>(`/pages/${pageId}/topic-candidates`).then(
           (r) => r.candidates,
         ),
+      syncStatus: () => get<ApiSyncStatus>('/sync/status'),
+      syncNow: () => post<{ ok: boolean }>('/sync/now'),
+      setDeviceName: async (name) => {
+        const res = await fetch(base + '/sync/device', {
+          method: 'PUT',
+          headers: { ...headers, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name }),
+        })
+        if (!res.ok) throw new Error(`${res.status} on PUT /sync/device`)
+        return (await res.json()) as { ok: boolean; name: string }
+      },
+      pairStart: () => post<{ code: string; expiresAt: number }>('/pair/start'),
+      pairCancel: () => post<{ ok: boolean }>('/pair/cancel'),
+      pairJoin: (host, port, code) =>
+        post<{ ok: boolean; peer: ApiSyncPeer }>('/pair/join', { host, port, code }),
+      removePeer: async (siteId) => {
+        const res = await fetch(base + `/pair/peers/${encodeURIComponent(siteId)}`, {
+          method: 'DELETE',
+          headers,
+        })
+        if (!res.ok) throw new Error(`${res.status} on DELETE /pair/peers`)
+        return (await res.json()) as { ok: boolean }
+      },
     }
   }, [])
 }

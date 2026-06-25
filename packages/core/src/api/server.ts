@@ -16,6 +16,10 @@ import { registerChromeRoutes } from './routes/chrome'
 import { registerSettingsRoutes } from './routes/settings'
 import { registerUserscriptRoutes } from './routes/userscripts'
 import { registerSemanticsRoutes } from './routes/semantics'
+import { registerSyncRoutes } from './routes/sync'
+import { registerPairRoutes } from './routes/pair'
+import { PairingManager } from '../sync/pairing'
+import { PeerStore } from '../sync/peers'
 import { UserscriptRepo } from '../userscripts/repo'
 import type { SemanticIndexer } from '../semantics/indexer'
 
@@ -34,6 +38,13 @@ export interface ApiOptions {
   controller: BrowserController
   /** Optional — if provided, /semantics/* and /pages/:id/similar routes are registered. */
   indexer?: SemanticIndexer
+  /** Shared peer store — pass the same instance the SyncManager uses so pairing
+   * and discovery stay consistent. Defaults to a file in tokenDir. */
+  peers?: PeerStore
+  /** Shared pairing manager. Defaults to a fresh instance. */
+  pairing?: PairingManager
+  /** Shell-provided trigger for an immediate sync pass (POST /sync/now). */
+  onSyncNow?: () => Promise<unknown>
 }
 
 export class ApiServer {
@@ -71,6 +82,24 @@ export class ApiServer {
     // are public so agents can probe and the UI can boot.
     fastify.addHook('onRequest', async (req, reply) => {
       if (req.url === '/status' || req.url.startsWith('/ui/') || req.url === '/ui') return
+      // Cross-device endpoints carry their own auth (per-pair HMAC for /sync,
+      // the one-time code for /pair/claim) — paired peers don't have our bearer
+      // token. The route handlers reject unauthenticated callers.
+      const path = (() => {
+        try {
+          return new URL(req.url, 'http://x').pathname
+        } catch {
+          return req.url
+        }
+      })()
+      if (
+        path === '/sync/hello' ||
+        path === '/sync/changes' ||
+        path === '/sync/apply' ||
+        path === '/pair/claim'
+      ) {
+        return
+      }
 
       let provided: string | null = null
       const header = req.headers['authorization']
@@ -109,6 +138,15 @@ export class ApiServer {
     await registerMetaRoutes(fastify, { db: this.opts.db, exclusions: this.opts.exclusions })
     await registerChromeRoutes(fastify, { controller: this.opts.controller })
     await registerSettingsRoutes(fastify, { db: this.opts.db, bus: this.opts.bus })
+    const peers = this.opts.peers ?? new PeerStore(join(this.opts.tokenDir, 'sync-peers.json'))
+    const pairing = this.opts.pairing ?? new PairingManager()
+    await registerSyncRoutes(fastify, {
+      db: this.opts.db,
+      bus: this.opts.bus,
+      peers,
+      onSyncNow: this.opts.onSyncNow,
+    })
+    await registerPairRoutes(fastify, { db: this.opts.db, pairing, peers })
     await registerUserscriptRoutes(fastify, {
       repo: new UserscriptRepo(this.opts.db),
       bus: this.opts.bus,

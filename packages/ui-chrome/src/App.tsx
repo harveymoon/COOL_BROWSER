@@ -655,6 +655,11 @@ export function App() {
             reload,
             star,
             showFlash,
+            syncNow: () => {
+              apiFetch('/sync/now', { method: 'POST' })
+                .then((r) => showFlash(r.ok ? 'Syncing…' : 'Sync unavailable'))
+                .catch(() => showFlash('Sync failed'))
+            },
           })}
           onClose={() => setCommandPaletteOpen(false)}
         />
@@ -850,6 +855,7 @@ function buildCommandList(ctx: {
   reload: () => void
   star: ReturnType<typeof useStar>
   showFlash: (msg: string) => void
+  syncNow: () => void
 }): Command[] {
   const cmds: Command[] = []
   const dot = '·'
@@ -957,6 +963,7 @@ function buildCommandList(ctx: {
     { id: 'single-instance', label: 'Single-instance' },
     { id: 'ad-block', label: 'Ad block' },
     { id: 'exclusions', label: 'Exclusions' },
+    { id: 'sync', label: 'Sync' },
     { id: 'database', label: 'Database' },
     { id: 'api', label: 'Local API' },
     { id: 'about', label: 'About' },
@@ -970,6 +977,26 @@ function buildCommandList(ctx: {
       action: () => ctx.openSettingsTab(t.id),
     })
   }
+
+  // ---- Sync actions ----
+  cmds.push(
+    {
+      id: 'sync.pair',
+      label: 'Pair a device',
+      category: 'Sync',
+      keywords: 'device connect pairing sync lan',
+      action: () => ctx.openSettingsTab('sync'),
+    },
+    {
+      id: 'sync.now',
+      label: 'Sync now',
+      category: 'Sync',
+      keywords: 'synchronize merge update devices lan',
+      action: () => {
+        ctx.syncNow()
+      },
+    },
+  )
 
   // ---- Quick toggles for big settings (so the user doesn't have to
   //      open the Settings panel for everyday toggles) ----

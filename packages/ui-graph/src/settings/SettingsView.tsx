@@ -7,6 +7,7 @@ import { ToolbarSection } from './ToolbarSection'
 import { SingleInstanceSection } from './SingleInstanceSection'
 import { AdBlockSection } from './AdBlockSection'
 import { ConsolidationsSection } from './ConsolidationsSection'
+import { SyncSection } from './SyncSection'
 import { THEME_PRESETS, findActivePreset } from './themes'
 
 interface Props {
@@ -24,6 +25,7 @@ type TabId =
   | 'ad-block'
   | 'exclusions'
   | 'consolidations'
+  | 'sync'
   | 'database'
   | 'api'
   | 'about'
@@ -54,6 +56,7 @@ export function SettingsView({ api }: Props) {
         t === 'ad-block' ||
         t === 'exclusions' ||
         t === 'consolidations' ||
+        t === 'sync' ||
         t === 'database' ||
         t === 'api' ||
         t === 'about'
@@ -240,6 +243,7 @@ export function SettingsView({ api }: Props) {
     { id: 'ad-block', label: 'Ad block' },
     { id: 'exclusions', label: 'Exclusions', count: exclusions.length },
     { id: 'consolidations', label: 'URL consolidations' },
+    { id: 'sync', label: 'Sync' },
     { id: 'database', label: 'Database' },
     { id: 'api', label: 'Local API' },
     { id: 'about', label: 'About' },
@@ -788,6 +792,12 @@ export function SettingsView({ api }: Props) {
           {activeTab === 'consolidations' && (
             <Section title="URL consolidations">
               <ConsolidationsSection api={api} />
+            </Section>
+          )}
+
+          {activeTab === 'sync' && (
+            <Section title="Sync">
+              <SyncSection api={api} />
             </Section>
           )}
 

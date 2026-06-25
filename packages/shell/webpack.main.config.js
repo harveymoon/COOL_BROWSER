@@ -8,6 +8,12 @@ module.exports = {
   externals: {
     'better-sqlite3': 'commonjs2 better-sqlite3',
     bindings: 'commonjs2 bindings',
+    // cr-sqlite is a loadable SQLite extension (.dylib/.so/.dll). Its
+    // `extensionPath` is computed from __dirname, so it must resolve from the
+    // real node_modules at runtime rather than be bundled into .webpack/.
+    '@vlcn.io/crsqlite': 'commonjs2 @vlcn.io/crsqlite',
+    // mDNS peer discovery — multicast-dns under the hood uses dynamic requires.
+    'bonjour-service': 'commonjs2 bonjour-service',
     // Fastify uses dynamic requires (avvio, find-my-way) that webpack can't statically analyze.
     fastify: 'commonjs2 fastify',
     '@fastify/websocket': 'commonjs2 @fastify/websocket',

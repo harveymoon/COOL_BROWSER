@@ -2,6 +2,7 @@ import type { Database } from 'better-sqlite3'
 import { randomUUID } from 'node:crypto'
 
 const nanoid = () => randomUUID()
+import { pageId as derivePageId } from '../db/ids'
 import { canonicalize, isTrackable } from './canonical'
 import type { ParentKind, Visit, VisitTrigger } from '../db/types'
 
@@ -87,7 +88,8 @@ export class VisitRepo {
       }
     }
 
-    const id = nanoid()
+    // Deterministic id so the same URL collapses to one row across devices.
+    const id = derivePageId(canonical.canonicalUrl)
     this.db
       .prepare(
         `INSERT INTO pages

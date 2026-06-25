@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import type { Database } from 'better-sqlite3'
 import type { EventBus } from '../../events/bus'
-import { randomUUID } from 'node:crypto'
+import { tagId as deriveTagId } from '../../db/ids'
 
 export async function registerPageRoutes(
   fastify: FastifyInstance,
@@ -100,26 +100,24 @@ export async function registerPageRoutes(
       if (!pageExists) return reply.code(404).send({ error: 'page not found' })
 
       const now = Date.now()
+      // Deterministic tag id dedupes on the primary key now that UNIQUE(name)
+      // is gone (removed in m0005 so `tags` can be a CRR).
       const ensureTag = ctx.db.prepare(
         'INSERT OR IGNORE INTO tags(id, name, updated_at) VALUES (?, ?, ?)',
       )
-      const lookupTag = ctx.db.prepare('SELECT id FROM tags WHERE name = ?')
       const addTag = ctx.db.prepare(
         'INSERT OR IGNORE INTO page_tags(page_id, tag_id, added_at) VALUES (?, ?, ?)',
       )
-      const removeTag = ctx.db.prepare(
-        `DELETE FROM page_tags WHERE page_id = ?
-         AND tag_id IN (SELECT id FROM tags WHERE name = ?)`,
-      )
+      const removeTag = ctx.db.prepare('DELETE FROM page_tags WHERE page_id = ? AND tag_id = ?')
 
       const tx = ctx.db.transaction(() => {
         for (const name of req.body?.add ?? []) {
-          ensureTag.run(randomUUID(), name, now)
-          const tag = lookupTag.get(name) as { id: string }
-          addTag.run(req.params.id, tag.id, now)
+          const tid = deriveTagId(name)
+          ensureTag.run(tid, name, now)
+          addTag.run(req.params.id, tid, now)
         }
         for (const name of req.body?.remove ?? []) {
-          removeTag.run(req.params.id, name)
+          removeTag.run(req.params.id, deriveTagId(name))
         }
       })
       tx()

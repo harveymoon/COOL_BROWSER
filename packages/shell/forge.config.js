@@ -2,7 +2,11 @@ module.exports = {
   packagerConfig: {
     name: 'cool',
     icon: '../../build/icon',
-    asar: true,
+    // Native binaries can't be dlopen'd from inside an asar archive, so unpack
+    // every native addon (*.node) and loadable library (cr-sqlite's *.dylib /
+    // *.so / *.dll) to app.asar.unpacked. The require()/__dirname paths stay
+    // identical — Electron transparently redirects unpacked files.
+    asar: { unpack: '**/*.{node,dylib,so,dll}' },
     extraResource: ['browser/ui', '../../build/icon.png'],
   },
   rebuildConfig: {},

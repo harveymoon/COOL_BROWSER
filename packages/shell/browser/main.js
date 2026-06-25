@@ -37,7 +37,13 @@ const {
   buildRunListForUrl,
   wrapForExecution,
   SemanticIndexer,
+  PeerStore,
+  PairingManager,
+  getDeviceId,
+  getDeviceName,
+  materializeUserscripts,
 } = require('@cool/core')
+const { SyncManager } = require('./sync-manager')
 const { randomUUID } = require('node:crypto')
 
 // ---- Theme color math (mirror of ui-chrome/src/hooks/useAccent.ts) ----
@@ -1295,6 +1301,8 @@ class Browser {
       .get('settings:userscripts_dir')
     const userscriptsDir =
       (dirRow && dirRow.value) || path.join(app.getPath('userData'), 'userscripts')
+    // Tracked so post-sync materialization always targets the current folder.
+    this.userscriptsDir = userscriptsDir
     const startWatcher = (dir) => {
       startUserscriptWatcher({
         dir,
@@ -1319,6 +1327,7 @@ class Browser {
         .prepare('SELECT value FROM kv WHERE key = ?')
         .get('settings:userscripts_dir')
       const newDir = (row && row.value) || path.join(app.getPath('userData'), 'userscripts')
+      this.userscriptsDir = newDir
       if (this.userscriptWatcher) {
         try {
           await this.userscriptWatcher.stop()
@@ -1328,6 +1337,18 @@ class Browser {
         this.userscriptWatcher = null
       }
       startWatcher(newDir)
+    })
+
+    // After a sync merges in changes, write any newly-synced userscripts to the
+    // watched folder so they actually run on this device. The watcher links the
+    // materialized `cool-<id>.user.js` files back to their rows (no duplicates).
+    this.bus.onType('sync.completed', (evt) => {
+      if (evt.applied <= 0) return
+      materializeUserscripts(this.userscriptsDir, this.userscriptRepo)
+        .then((n) => {
+          if (n > 0) console.log(`[cool/userscripts] materialized ${n} synced script(s)`)
+        })
+        .catch((err) => console.error('[cool/userscripts] materialize error', err))
     })
 
     // Downloads save policy. Read once at startup so the first
@@ -1488,6 +1509,12 @@ class Browser {
       this.semanticIndexer.queueBackfill()
     }
 
+    // Shared sync state — the API (pairing + serving) and the SyncManager
+    // (discovery + pulling) must use the same peer store.
+    this.syncPeers = new PeerStore(path.join(app.getPath('userData'), 'sync-peers.json'))
+    this.syncPairing = new PairingManager()
+    this.syncManager = null
+
     this.api = new ApiServer({
       tokenDir: app.getPath('userData'),
       db: this.db.handle,
@@ -1496,6 +1523,10 @@ class Browser {
       controller: this.buildController(),
       graphUiDir,
       indexer: this.semanticIndexer,
+      peers: this.syncPeers,
+      pairing: this.syncPairing,
+      // Late-bound: syncManager is created once the API port is known.
+      onSyncNow: () => this.syncManager?.syncNow() ?? Promise.resolve(),
     })
     this.apiToken = this.api.token
     this.apiBase = null
@@ -1503,6 +1534,15 @@ class Browser {
       .start()
       .then(({ port }) => {
         this.apiBase = `http://127.0.0.1:${port}`
+        this.syncManager = new SyncManager({
+          dbHandle: this.db.handle,
+          bus: this.bus,
+          peers: this.syncPeers,
+          port,
+          deviceId: getDeviceId(this.db.handle),
+          deviceName: getDeviceName(this.db.handle),
+        })
+        this.syncManager.start()
       })
       .catch((err) => console.error('[cool/api] start failed', err))
 
@@ -1511,6 +1551,11 @@ class Browser {
     // so the tracker's detachTab → closeVisit writes have already drained. Closing
     // the db here would race the destroyed events and throw mid-shutdown.
     app.on('before-quit', () => {
+      try {
+        this.syncManager?.stop()
+      } catch (e) {
+        console.error('[cool/sync] stop error', e)
+      }
       this.api?.stop().catch((e) => console.error('[cool/api] stop error', e))
       // Belt-and-suspenders: explicitly close visits for every open tab now,
       // while the DB is still open. Avoids relying solely on the cascade of

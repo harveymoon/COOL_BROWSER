@@ -84,67 +84,7 @@ export function maybeRecanonicalize(db: Database): {
       }
       if (existing.id === p.id) continue
 
-      // Merge p (source) into existing (target). Target wins for identity;
-      // accumulate stats and migrate child rows.
-      const target = existing.id
-      const source = p.id
-      const now = Date.now()
-
-      db.prepare('UPDATE visits SET page_id = ?, updated_at = ? WHERE page_id = ?').run(
-        target,
-        now,
-        source,
-      )
-
-      // Move tags, ignoring conflicts.
-      db.prepare(
-        'INSERT OR IGNORE INTO page_tags (page_id, tag_id, added_at) SELECT ?, tag_id, added_at FROM page_tags WHERE page_id = ?',
-      ).run(target, source)
-      db.prepare('DELETE FROM page_tags WHERE page_id = ?').run(source)
-
-      // Move thumbnails.
-      db.prepare('UPDATE thumbnails SET page_id = ? WHERE page_id = ?').run(target, source)
-
-      // Move semantic data. page_embeddings + page_topics PK on page_id, so
-      // we can only adopt the source row when the target doesn't already
-      // have one; otherwise drop the loser's. Either way the source's
-      // vector is at least as stale as the target's (target is the row we
-      // kept), so picking target's row when both exist is safe.
-      db.prepare(
-        'INSERT OR IGNORE INTO page_embeddings (page_id, model, dim, vector, indexed_at) SELECT ?, model, dim, vector, indexed_at FROM page_embeddings WHERE page_id = ?',
-      ).run(target, source)
-      db.prepare('DELETE FROM page_embeddings WHERE page_id = ?').run(source)
-      db.prepare(
-        'INSERT OR IGNORE INTO page_topics (page_id, topic_id, score, updated_at) SELECT ?, topic_id, score, updated_at FROM page_topics WHERE page_id = ?',
-      ).run(target, source)
-      db.prepare('DELETE FROM page_topics WHERE page_id = ?').run(source)
-
-      // Roll up stats.
-      db.prepare(
-        `UPDATE pages SET
-           visit_count = visit_count + ?,
-           total_dwell_ms = total_dwell_ms + ?,
-           starred = MAX(starred, ?),
-           last_seen_at = MAX(last_seen_at, ?),
-           first_seen_at = MIN(first_seen_at, ?),
-           updated_at = ?
-         WHERE id = ?`,
-      ).run(
-        p.visit_count,
-        p.total_dwell_ms,
-        p.starred,
-        p.last_seen_at,
-        p.first_seen_at,
-        now,
-        target,
-      )
-
-      // Soft-delete the loser.
-      db.prepare('UPDATE pages SET deleted_at = ?, updated_at = ? WHERE id = ?').run(
-        now,
-        now,
-        source,
-      )
+      mergePageInto(db, p.id, existing.id)
       merged++
     }
 
@@ -155,4 +95,121 @@ export function maybeRecanonicalize(db: Database): {
   tx()
 
   return { ran: true, scanned, renamed, merged }
+}
+
+/**
+ * Merge page `source` into page `target`: re-point visits, fold in tags /
+ * thumbnails / semantic rows, roll up stats, then soft-delete the source.
+ * Shared by canonicalization sweeps and post-sync dedupe. Caller wraps in a
+ * transaction when batching.
+ */
+export function mergePageInto(db: Database, source: string, target: string): void {
+  if (source === target) return
+  const now = Date.now()
+
+  db.prepare('UPDATE visits SET page_id = ?, updated_at = ? WHERE page_id = ?').run(
+    target,
+    now,
+    source,
+  )
+
+  // Move tags, ignoring conflicts.
+  db.prepare(
+    'INSERT OR IGNORE INTO page_tags (page_id, tag_id, added_at) SELECT ?, tag_id, added_at FROM page_tags WHERE page_id = ?',
+  ).run(target, source)
+  db.prepare('DELETE FROM page_tags WHERE page_id = ?').run(source)
+
+  // Move thumbnails (local-only table, not synced).
+  db.prepare('UPDATE thumbnails SET page_id = ? WHERE page_id = ?').run(target, source)
+
+  // Move semantic data. page_embeddings + page_topics are PK on page_id, so we
+  // can only adopt the source row when the target doesn't already have one.
+  db.prepare(
+    'INSERT OR IGNORE INTO page_embeddings (page_id, model, dim, vector, indexed_at) SELECT ?, model, dim, vector, indexed_at FROM page_embeddings WHERE page_id = ?',
+  ).run(target, source)
+  db.prepare('DELETE FROM page_embeddings WHERE page_id = ?').run(source)
+  db.prepare(
+    'INSERT OR IGNORE INTO page_topics (page_id, topic_id, score, updated_at) SELECT ?, topic_id, score, updated_at FROM page_topics WHERE page_id = ?',
+  ).run(target, source)
+  db.prepare('DELETE FROM page_topics WHERE page_id = ?').run(source)
+
+  // Roll up identity stats onto the target (counters are recomputed separately).
+  db.prepare(
+    `UPDATE pages SET
+       starred = MAX(starred, (SELECT starred FROM pages WHERE id = ?)),
+       last_seen_at = MAX(last_seen_at, (SELECT last_seen_at FROM pages WHERE id = ?)),
+       first_seen_at = MIN(first_seen_at, (SELECT first_seen_at FROM pages WHERE id = ?)),
+       title = COALESCE(title, (SELECT title FROM pages WHERE id = ?)),
+       updated_at = ?
+     WHERE id = ?`,
+  ).run(source, source, source, source, now, target)
+
+  // Soft-delete the loser.
+  db.prepare('UPDATE pages SET deleted_at = ?, updated_at = ? WHERE id = ?').run(now, now, source)
+}
+
+/**
+ * Collapse any pages that share a canonical_url into a single row. With
+ * deterministic page ids this is rare (same URL → same id → CRDT merges
+ * automatically), but legacy random-id rows from before m0005, or rows created
+ * on two devices before the deterministic-id change, can still collide after a
+ * sync. Keeps the earliest-seen row as the survivor. Returns merge count.
+ */
+export function dedupePagesByCanonical(db: Database): number {
+  const dups = db
+    .prepare(
+      `SELECT canonical_url FROM pages
+       WHERE deleted_at IS NULL
+       GROUP BY canonical_url HAVING COUNT(*) > 1`,
+    )
+    .all() as Array<{ canonical_url: string }>
+  if (dups.length === 0) return 0
+
+  let merged = 0
+  const tx = db.transaction(() => {
+    for (const { canonical_url } of dups) {
+      const rows = db
+        .prepare(
+          `SELECT id FROM pages WHERE canonical_url = ? AND deleted_at IS NULL
+           ORDER BY first_seen_at ASC, id ASC`,
+        )
+        .all(canonical_url) as Array<{ id: string }>
+      const target = rows[0].id
+      for (const { id } of rows.slice(1)) {
+        mergePageInto(db, id, target)
+        merged++
+      }
+    }
+  })
+  tx()
+  return merged
+}
+
+/**
+ * Recompute the cached counter columns (`visit_count`, `total_dwell_ms`) on
+ * pages from the authoritative `visits` rows. These columns live on a CRR but
+ * must never be trusted from a peer (LWW on a counter loses concurrent
+ * increments) — every device derives them locally from the merged visit set,
+ * so all devices converge to the same correct totals. The WHERE guard skips
+ * rows whose values are already correct, avoiding needless CRDT churn.
+ */
+export function recomputePageCounters(db: Database): number {
+  const res = db
+    .prepare(
+      `UPDATE pages SET
+         visit_count = calc.vc,
+         total_dwell_ms = calc.td
+       FROM (
+         SELECT p.id AS id,
+           (SELECT COUNT(*) FROM visits v
+             WHERE v.page_id = p.id AND v.deleted_at IS NULL AND v.is_queued = 0) AS vc,
+           (SELECT COALESCE(SUM(v.dwell_ms), 0) FROM visits v
+             WHERE v.page_id = p.id AND v.deleted_at IS NULL) AS td
+         FROM pages p WHERE p.deleted_at IS NULL
+       ) AS calc
+       WHERE pages.id = calc.id
+         AND (pages.visit_count != calc.vc OR pages.total_dwell_ms != calc.td)`,
+    )
+    .run()
+  return res.changes
 }

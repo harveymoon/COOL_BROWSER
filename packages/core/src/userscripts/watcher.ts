@@ -4,6 +4,7 @@ import chokidar from 'chokidar'
 import type { EventBus } from '../events/bus'
 import type { UserscriptRepo } from './repo'
 import { parseMetadata } from './parse'
+import { idFromMaterializedName } from './materialize'
 
 interface WatcherCtx {
   dir: string
@@ -65,6 +66,22 @@ export async function startUserscriptWatcher(
     // in the watched directory don't get persisted as scripts.
     const meta = parseMetadata(source)
     if (!meta) return
+
+    // Materialized sync files (`cool-<id>.user.js`) map back to an existing
+    // synced row — link by id so we never create a duplicate of a synced
+    // script. If the row is gone, fall through to normal handling.
+    const syncedId = idFromMaterializedName(path.basename(filePath))
+    if (syncedId) {
+      const row = ctx.repo.get(syncedId)
+      if (row) {
+        if (row.source !== source) {
+          const updated = ctx.repo.update(syncedId, { source })
+          if (updated) ctx.bus.emit({ type: 'userscript.updated', ids: [updated.id] })
+        }
+        return
+      }
+    }
+
     const existing = ctx.repo.getByFilePath(filePath)
     if (existing) {
       // Skip if the source is identical — chokidar can fire multiple times

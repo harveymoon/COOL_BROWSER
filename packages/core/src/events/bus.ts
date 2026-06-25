@@ -94,6 +94,27 @@ export interface SemanticsStatusEvent {
   at: number
 }
 
+export interface SyncStarted {
+  type: 'sync.started'
+  peer: string
+  at: number
+}
+
+export interface SyncCompleted {
+  type: 'sync.completed'
+  peer: string
+  /** Number of change rows merged in from the peer. */
+  applied: number
+  at: number
+}
+
+export interface SyncError {
+  type: 'sync.error'
+  peer: string
+  message: string
+  at: number
+}
+
 export type CoolEvent =
   | VisitOpened
   | VisitClosed
@@ -107,6 +128,9 @@ export type CoolEvent =
   | UserscriptUpdated
   | PageIndexed
   | SemanticsStatusEvent
+  | SyncStarted
+  | SyncCompleted
+  | SyncError
 
 export class EventBus {
   private emitter = new EventEmitter()
