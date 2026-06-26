@@ -86,8 +86,19 @@ export class SyncEngine {
       const since = this.watermark(hello.siteId)
       const resp = await peer.changes(since, this.siteId)
 
+      const dbVBefore = this.dbVersion
       this.applyRemote(resp.rows)
+      const dbVAfter = this.dbVersion
       this.setWatermark(hello.siteId, resp.dbVersion)
+
+      // Loud log so the user can confirm rows actually moved without digging
+      // into the bus. Pull silently returning 0 rows is the #1 "sync says it
+      // worked but nothing happened" symptom.
+      console.log(
+        `[cool/sync] pulled from ${peer.label}: ${resp.rows.length} rows, ` +
+          `peer dbV=${resp.dbVersion}, my dbV ${dbVBefore} -> ${dbVAfter}, ` +
+          `watermark[peer]=${resp.dbVersion}`,
+      )
 
       this.opts.bus?.emit({
         type: 'sync.completed',

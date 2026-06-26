@@ -78,9 +78,23 @@ export async function registerPairRoutes(fastify: FastifyInstance, ctx: PairCtx)
   fastify.get('/pair/discover', async () => ({
     devices: ctx.getDiscovered?.() ?? [],
   }))
-  fastify.delete<{ Params: { siteId: string } }>('/pair/peers/:siteId', async (req) => ({
-    ok: ctx.peers.remove(req.params.siteId),
-  }))
+  fastify.delete<{ Params: { siteId: string } }>('/pair/peers/:siteId', async (req) => {
+    const ok = ctx.peers.remove(req.params.siteId)
+    // Wipe the sync watermark for this peer too. Watermarks are keyed by
+    // siteId, which is stable per-device -- without clearing it, unpair +
+    // re-pair would still start "caught up" from the prior session, blocking
+    // a fresh re-pull. Cheap to do here so re-pair = true reset.
+    ctx.db.prepare('DELETE FROM kv WHERE key = ?').run(`sync:watermark:${req.params.siteId}`)
+    return { ok }
+  })
+
+  // Explicit "re-fetch everything from this peer" reset that doesn't require
+  // unpairing. Used by the Sync UI when the user knows the peer has data but
+  // it hasn't materialized locally.
+  fastify.post<{ Params: { siteId: string } }>('/pair/peers/:siteId/reset', async (req) => {
+    ctx.db.prepare('DELETE FROM kv WHERE key = ?').run(`sync:watermark:${req.params.siteId}`)
+    return { ok: true, reset: req.params.siteId }
+  })
 
   fastify.post<{ Body: { host?: string; port?: number; code?: string } }>(
     '/pair/join',

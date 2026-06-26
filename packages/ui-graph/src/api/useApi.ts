@@ -262,6 +262,9 @@ export interface ApiClient {
   pairJoin(host: string, port: number, code: string): Promise<{ ok: boolean; peer: ApiSyncPeer }>
   pairDiscover(): Promise<ApiDiscoveredPeer[]>
   removePeer(siteId: string): Promise<{ ok: boolean }>
+  /** Wipe the sync watermark for this peer so the next sync re-pulls from
+   * dbVersion 0. Use when the peer has data but it didn't materialize. */
+  resetPeerSync(siteId: string): Promise<{ ok: boolean; reset: string }>
 }
 
 export interface ApiSyncPeer {
@@ -512,6 +515,8 @@ export function useApi(): ApiClient {
         post<{ ok: boolean; peer: ApiSyncPeer }>('/pair/join', { host, port, code }),
       pairDiscover: () =>
         get<{ devices: ApiDiscoveredPeer[] }>('/pair/discover').then((r) => r.devices),
+      resetPeerSync: (siteId) =>
+        post<{ ok: boolean; reset: string }>(`/pair/peers/${encodeURIComponent(siteId)}/reset`),
       removePeer: async (siteId) => {
         const res = await fetch(base + `/pair/peers/${encodeURIComponent(siteId)}`, {
           method: 'DELETE',

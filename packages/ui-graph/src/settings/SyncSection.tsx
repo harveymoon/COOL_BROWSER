@@ -261,13 +261,30 @@ export function SyncSection({ api }: Props) {
                   : ' · never synced'}
               </div>
             </div>
-            <button
-              onClick={() => run('removing', () => api.removePeer(p.siteId))}
-              disabled={busy != null}
-              style={{ ...btnStyle, borderColor: '#ff7c8a', color: '#ff9aab' }}
-            >
-              Unpair
-            </button>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button
+                onClick={() =>
+                  run('resetting', async () => {
+                    await api.resetPeerSync(p.siteId)
+                    // Immediately trigger a fresh sync so the user sees the
+                    // result instead of waiting for the next 30s tick.
+                    await api.syncNow()
+                  })
+                }
+                disabled={busy != null}
+                style={btnStyle}
+                title="Re-pull everything from this peer (clears sync watermark, then triggers sync)"
+              >
+                {busy === 'resetting' ? 'Re-fetching…' : 'Re-fetch all'}
+              </button>
+              <button
+                onClick={() => run('removing', () => api.removePeer(p.siteId))}
+                disabled={busy != null}
+                style={{ ...btnStyle, borderColor: '#ff7c8a', color: '#ff9aab' }}
+              >
+                Unpair
+              </button>
+            </div>
           </div>
         ))}
       </div>

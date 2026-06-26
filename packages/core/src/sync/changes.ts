@@ -39,10 +39,15 @@ export function dbVersion(db: Database): number {
  * changes back to it). Blob columns are hex-encoded for JSON transport.
  */
 export function changesSince(db: Database, since: number, excludeSiteHex?: string): ChangeRow[] {
+  // ORDER BY db_version, seq matches cr-sqlite's recommended pull pattern --
+  // out-of-order application is supposed to work but ordering has been a
+  // reported source of "rows accepted but never materialize" issues; cheap to
+  // get right and matches the vlcn-io docs/examples.
   const sql =
     'SELECT "table" AS tbl, pk, cid, val, col_version, db_version, site_id, cl, seq ' +
     'FROM crsql_changes WHERE db_version > ?' +
-    (excludeSiteHex ? ' AND site_id IS NOT ?' : '')
+    (excludeSiteHex ? ' AND site_id IS NOT ?' : '') +
+    ' ORDER BY db_version, seq'
   const stmt = db.prepare(sql)
   const rows = excludeSiteHex
     ? (stmt.all(since, unhex(excludeSiteHex)) as any[])
